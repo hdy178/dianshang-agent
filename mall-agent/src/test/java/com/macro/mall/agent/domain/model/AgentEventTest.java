@@ -5,119 +5,137 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class AgentEventTest {
 
     @Test
-    void preservesOnlySupportedSafeEventData() {
-        AgentEvent event = eventWith(Map.of(
-                "text", "已找到匹配商品",
-                "artifactType", "PRODUCT_CARD",
-                "status", "COMPLETED",
-                "toolCallId", "call-1",
-                "durationMs", 42L,
-                "resultCount", 3,
-                "count", 3,
-                "cacheHit", true,
-                "message", "已完成",
-                "errorCode", "UPSTREAM_TIMEOUT"));
+    void preservesACompleteWellTypedSsePayload() {
+        Map<String, Object> data = Map.ofEntries(
+                Map.entry("text", "delta text"),
+                Map.entry("delta", "delta"),
+                Map.entry("artifactType", "PRODUCT_CARD"),
+                Map.entry("artifactId", "artifact-1"),
+                Map.entry("toolName", "searchProducts"),
+                Map.entry("toolStatus", "COMPLETED"),
+                Map.entry("status", "COMPLETED"),
+                Map.entry("errorCode", "UPSTREAM_TIMEOUT"),
+                Map.entry("message", "completed"),
+                Map.entry("toolCallId", 9L),
+                Map.entry("durationMs", 42L),
+                Map.entry("latencyMs", 8L),
+                Map.entry("count", 3),
+                Map.entry("resultCount", 3),
+                Map.entry("inputCount", 12),
+                Map.entry("outputCount", 8),
+                Map.entry("cacheHit", true));
 
-        assertThat(event.data()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "text", "已找到匹配商品",
-                "artifactType", "PRODUCT_CARD",
-                "status", "COMPLETED",
-                "toolCallId", "call-1",
-                "durationMs", 42L,
-                "resultCount", 3,
-                "count", 3,
-                "cacheHit", true,
-                "message", "已完成",
-                "errorCode", "UPSTREAM_TIMEOUT"));
+        assertThat(eventWith(data).data()).containsExactlyInAnyOrderEntriesOf(data);
     }
 
     @Test
-    void stripsSensitiveFieldsRegardlessOfCaseOrNesting() {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("delta", "安全文本增量");
-        data.put("reasoning", "internal reasoning");
-        data.put("chainOfThought", "private chain");
-        data.put("API_KEY", "key");
-        data.put("Token", "token");
-        data.put("authorization", "Bearer secret");
-        data.put("password", "password");
-        data.put("secret", "secret");
-        data.put("toolStatus", Map.of("nestedToken", "token"));
+    void dropsRootFieldsWithWrongSchemaTypesOrNegativeCounts() {
+        Map<String, Object> data = Map.ofEntries(
+                Map.entry("text", 7),
+                Map.entry("errorCode", 3),
+                Map.entry("toolCallId", "call-9"),
+                Map.entry("durationMs", "42"),
+                Map.entry("count", true),
+                Map.entry("resultCount", -1),
+                Map.entry("inputCount", -1),
+                Map.entry("outputCount", 2.5d),
+                Map.entry("cacheHit", "true"));
 
-        AgentEvent event = eventWith(data);
-
-        assertThat(event.data()).containsOnly(Map.entry("delta", "安全文本增量"));
-        assertThat(event.data().toString()).doesNotContainIgnoringCase(
-                "reasoning", "chainofthought", "api_key", "token", "authorization", "password", "secret");
-    }
-
-    private AgentEvent eventWith(Map<String, Object> data) {
-        return new AgentEvent(7L, 9L, 1L, AgentEventType.TEXT_DELTA, "trace-1", data,
-                null, Instant.parse("2026-08-08T10:00:00Z"));
+        assertThat(eventWith(data).data()).isEmpty();
     }
 
     @Test
-    void preservesSafeNestedSseStructuresAndMakesThemImmutable() {
+    void preservesTypedNestedSseStructuresAndMakesAllOutputsImmutable() {
         AgentEvent event = eventWith(Map.of(
-                "products", java.util.List.of(Map.of(
-                        "productId", 100L, "skuId", 101L, "name", "轻薄本", "price", "5999")),
+                "products", List.of(Map.of(
+                        "productId", 100L, "skuId", 101L, "name", "laptop", "subtitle", "thin",
+                        "imageUrl", "https://example.test/laptop.png", "price", 5999.00d, "score", 0.98d,
+                        "inStock", true, "stock", 8)),
                 "comparison", Map.of(
-                        "leftProductId", 100L, "rightProductId", 200L, "summary", "续航更长"),
+                        "leftProductId", 100L, "rightProductId", 200L, "winnerProductId", 100L,
+                        "summary", "longer battery", "dimensionCount", 4),
                 "action", Map.of(
-                        "actionType", "ADD_TO_CART", "pendingActionId", 7L, "status", "PENDING"),
+                        "pendingActionId", 7L, "productId", 100L, "skuId", 101L, "quantity", 1,
+                        "actionType", "ADD_TO_CART", "status", "PENDING", "expiresAt", "2026-08-09T00:10:00Z",
+                        "displayName", "Add laptop"),
                 "usage", Map.of(
-                        "inputCount", 12, "outputCount", 8, "totalCount", 20)));
+                        "inputCount", 12, "outputCount", 8, "totalCount", 20, "cachedCount", 2,
+                        "inputTokens", 12, "outputTokens", 8, "totalTokens", 20, "durationMs", 42,
+                        "cacheHit", false)));
 
-        assertThat(event.data()).containsEntry("products", java.util.List.of(Map.of(
-                "productId", 100L, "skuId", 101L, "name", "轻薄本", "price", "5999")));
+        assertThat(event.data()).containsEntry("products", List.of(Map.of(
+                "productId", 100L, "skuId", 101L, "name", "laptop", "subtitle", "thin",
+                "imageUrl", "https://example.test/laptop.png", "price", 5999.00d, "score", 0.98d,
+                "inStock", true, "stock", 8)));
         assertThat(event.data()).containsEntry("comparison", Map.of(
-                "leftProductId", 100L, "rightProductId", 200L, "summary", "续航更长"));
+                "leftProductId", 100L, "rightProductId", 200L, "winnerProductId", 100L,
+                "summary", "longer battery", "dimensionCount", 4));
         assertThat(event.data()).containsEntry("action", Map.of(
-                "actionType", "ADD_TO_CART", "pendingActionId", 7L, "status", "PENDING"));
+                "pendingActionId", 7L, "productId", 100L, "skuId", 101L, "quantity", 1,
+                "actionType", "ADD_TO_CART", "status", "PENDING", "expiresAt", "2026-08-09T00:10:00Z",
+                "displayName", "Add laptop"));
         assertThat(event.data()).containsEntry("usage", Map.of(
-                "inputCount", 12, "outputCount", 8, "totalCount", 20));
+                "inputCount", 12, "outputCount", 8, "totalCount", 20, "cachedCount", 2,
+                "inputTokens", 12, "outputTokens", 8, "totalTokens", 20, "durationMs", 42,
+                "cacheHit", false));
 
         assertThatThrownBy(() -> event.data().put("message", "mutated"))
                 .isInstanceOf(UnsupportedOperationException.class);
         @SuppressWarnings("unchecked")
-        Map<String, Object> product = (Map<String, Object>) ((java.util.List<?>) event.data().get("products")).get(0);
+        List<Object> products = (List<Object>) event.data().get("products");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> product = (Map<String, Object>) products.get(0);
+        assertThatThrownBy(() -> products.add(Map.of()))
+                .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> product.put("name", "mutated"))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
-    void stripsSensitiveAndUnknownNestedEventFields() {
-        Map<String, Object> product = new LinkedHashMap<>();
-        product.put("productId", 100L);
-        product.put("name", "轻薄本");
-        product.put("apiKey", "api-key");
-        product.put("prompt", "raw prompt");
-        product.put("unknown", "unknown");
-        Map<String, Object> usage = new LinkedHashMap<>();
-        usage.put("inputCount", 12);
-        usage.put("token", "token");
-        usage.put("chainOfThought", "private chain");
-        Map<String, Object> action = new LinkedHashMap<>();
-        action.put("actionType", "ADD_TO_CART");
-        action.put("authorization", "Bearer secret");
-        action.put("nested", Map.of("password", "password"));
+    void dropsMalformedNestedContainersWithoutRetainingEmptyMapsOrProducts() {
+        Map<String, Object> malformedProduct = new LinkedHashMap<>();
+        malformedProduct.put("productId", "100");
+        malformedProduct.put("apiKey", "api-key");
+        malformedProduct.put("unknown", "unknown");
+        Map<String, Object> malformedComparison = new LinkedHashMap<>();
+        malformedComparison.put("summary", 7);
+        malformedComparison.put("prompt", "raw prompt");
+        Map<String, Object> malformedAction = new LinkedHashMap<>();
+        malformedAction.put("quantity", "1");
+        malformedAction.put("authorization", "Bearer secret");
+        Map<String, Object> malformedUsage = new LinkedHashMap<>();
+        malformedUsage.put("inputTokens", "12");
+        malformedUsage.put("chainOfThought", "private chain");
 
         AgentEvent event = eventWith(Map.of(
-                "products", java.util.List.of(product),
-                "usage", usage,
-                "action", action));
+                "delta", "safe",
+                "products", List.of(malformedProduct, Map.of()),
+                "comparison", malformedComparison,
+                "action", malformedAction,
+                "usage", malformedUsage));
 
-        assertThat(event.data()).containsEntry("products", java.util.List.of(Map.of(
-                "productId", 100L, "name", "轻薄本")));
-        assertThat(event.data()).containsEntry("usage", Map.of("inputCount", 12));
-        assertThat(event.data()).containsEntry("action", Map.of("actionType", "ADD_TO_CART"));
-        assertThat(event.data().toString()).doesNotContainIgnoringCase(
-                "apikey", "prompt", "unknown", "token", "chainofthought", "authorization", "password", "secret");
+        assertThat(event.data()).containsOnly(Map.entry("delta", "safe"));
+        assertThat(event.data().toString()).doesNotContain("{}", "api-key", "raw prompt", "secret");
+    }
+
+    @Test
+    void preservesAnExplicitlyEmptyProductSourceAsAnImmutableEmptyList() {
+        AgentEvent event = eventWith(Map.of("products", List.of()));
+
+        assertThat(event.data()).containsExactly(Map.entry("products", List.of()));
+        assertThatThrownBy(() -> ((List<Object>) event.data().get("products")).add(Map.of()))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    private AgentEvent eventWith(Map<String, Object> data) {
+        return new AgentEvent(7L, 9L, 1L, AgentEventType.TEXT_DELTA, "trace-1", data,
+                null, Instant.parse("2026-08-09T00:00:00Z"));
     }
 }
