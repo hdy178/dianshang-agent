@@ -38,6 +38,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -49,7 +50,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 @SpringBootTest(classes = MallPortalApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.MOCK,
-        properties = "spring.profiles.active=local,agent-mock")
+        properties = "spring.profiles.active=local")
 @AutoConfigureMockMvc
 @ExtendWith(OutputCaptureExtension.class)
 class LocalAgentProfileTest {
@@ -59,9 +60,11 @@ class LocalAgentProfileTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired LocalMemberAuthenticationFilter localAuthentication;
+    @Autowired Environment environment;
 
     @Test
     void realHostUsesUniqueLocalPortsModelRepositoriesAndAllMigrations() {
+        assertThat(environment.getActiveProfiles()).contains("local", "agent-mock");
         assertExactlyOne(CurrentMemberPort.class, LocalCurrentMemberPort.class);
         assertExactlyOne(ProductCatalogPort.class, LocalProductCatalogAdapter.class);
         assertExactlyOne(PromotionPort.class, LocalPromotionAdapter.class);
