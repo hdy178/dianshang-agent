@@ -171,6 +171,20 @@ class ShoppingToolFactoryTest {
                 .hasMessageContaining("validation");
     }
 
+    @Test
+    void prepareAddToCartChecksExecutionGateImmediatelyBeforePersistence() {
+        Thread.currentThread().interrupt();
+        try {
+            assertThatThrownBy(() -> call("prepareAddToCart",
+                    "{\"productId\":10,\"skuId\":101,\"quantity\":2}"))
+                    .hasMessageContaining("execution");
+        } finally {
+            Thread.interrupted();
+        }
+
+        verify(pendingActions, never()).prepare(anyLong(), anyLong(), any(), anyString());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "{\"keyword\":\"ok\",\"page\":0,\"pageSize\":20,\"memberId\":99}",
