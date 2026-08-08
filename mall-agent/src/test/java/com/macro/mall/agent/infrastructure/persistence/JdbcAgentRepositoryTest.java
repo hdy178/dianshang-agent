@@ -199,7 +199,7 @@ class JdbcAgentRepositoryTest {
         assertThat(decoded).containsEntry("name", "safe");
         assertThat(decoded).doesNotContainKeys("@class");
         assertThat(decoded.get("nested")).isInstanceOf(Map.class);
-        assertThat((Map<?, ?>) decoded.get("nested")).doesNotContainKeys("@type");
+        assertThat(((Map<?, ?>) decoded.get("nested")).containsKey("@type")).isFalse();
     }
 
     private PendingAction pending(long conversationId, long memberId, String idempotencyKey,
