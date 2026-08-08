@@ -37,6 +37,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -69,9 +70,11 @@ class AgentOrchestratorTest {
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     private final List<AgentEvent> persisted = new ArrayList<>();
     private AgentOrchestrator orchestrator;
+    private AgentExecutionPool executionPool;
 
     @BeforeEach
     void setUp() {
+        executionPool = new AgentExecutionPool(4, 16);
         when(conversations.findOwned(7L, 42L)).thenReturn(Optional.of(new Conversation(
                 7L, 42L, "owned", ConversationStatus.ACTIVE, "SPRING_AI", NOW, NOW, NOW, 0L)));
         AtomicLong messageIds = new AtomicLong(100L);
@@ -87,7 +90,12 @@ class AgentOrchestratorTest {
         });
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(45), Duration.ofSeconds(3)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
+    }
+
+    @AfterEach
+    void closeExecutionPool() {
+        executionPool.close();
     }
 
     @Test
@@ -194,7 +202,7 @@ class AgentOrchestratorTest {
         when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
@@ -210,7 +218,7 @@ class AgentOrchestratorTest {
         });
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofMillis(20), Duration.ofSeconds(1)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
@@ -233,7 +241,7 @@ class AgentOrchestratorTest {
         });
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofMillis(20), Duration.ofSeconds(1)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
         assertThat(modelStarted.await(1, TimeUnit.SECONDS)).isTrue();
@@ -262,7 +270,7 @@ class AgentOrchestratorTest {
         });
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofMillis(40), Duration.ofSeconds(1)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
         ExecutorService caller = Executors.newSingleThreadExecutor();
         Future<List<AgentEvent>> response = caller.submit(
                 () -> orchestrator.stream(command()).collectList().block());
@@ -316,7 +324,7 @@ class AgentOrchestratorTest {
                         .build()))));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
         assertThat(pureStageStarted.await(1, TimeUnit.SECONDS)).isTrue();
@@ -328,22 +336,35 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    void toolTimeoutDoesNotWaitForeverForCallbackThatIgnoresInterrupt() throws Exception {
+    void toolTimeoutAbandonsIgnoredInterruptBeforePrepareGateWithoutLateWrite() throws Exception {
         CountDownLatch toolStarted = new CountDownLatch(1);
         CountDownLatch releaseTool = new CountDownLatch(1);
         CountDownLatch toolExited = new CountDownLatch(1);
-        when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
-                callback("searchProducts", arguments -> {
+        PendingActionService pendingActions = mock(PendingActionService.class);
+        when(toolFactory.create(any())).thenAnswer(invocation -> {
+            AgentExecutionContext context = invocation.getArgument(0);
+            return new ToolCallback[] {callback("prepareAddToCart", arguments -> {
+                try {
                     toolStarted.countDown();
                     awaitIgnoringInterrupt(releaseTool);
+                    context.requireSideEffectAllowed();
+                    pendingActions.prepare(7L, 42L,
+                            new com.macro.mall.agent.domain.model.CommerceModels.CartActionPayload(
+                                    10L, 101L, 2), "test-orphan-idempotency");
+                    return "{\"pendingActionId\":77}";
+                } finally {
                     toolExited.countDown();
-                    return "{\"products\":[]}";
-                })
+                }
+            })};
         });
-        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1));
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("call-1", "function", "prepareAddToCart",
+                                "{\"productId\":10,\"skuId\":101,\"quantity\":2}")))
+                        .build()))));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
         ExecutorService caller = Executors.newSingleThreadExecutor();
         Future<List<AgentEvent>> response = caller.submit(
                 () -> orchestrator.stream(command()).collectList().block());
@@ -356,12 +377,14 @@ class AgentOrchestratorTest {
             assertThat(result).isNotNull();
             assertThat(result.get(result.size() - 1).errorCode())
                     .isEqualTo("TOOL_CANCELLATION_PENDING");
-            verify(toolCalls).fail(501L, "TOOL_CANCELLATION_PENDING",
+            verify(toolCalls).fail(org.mockito.ArgumentMatchers.eq(501L),
+                    org.mockito.ArgumentMatchers.eq("TOOL_CANCELLATION_PENDING"),
                     org.mockito.ArgumentMatchers.longThat(duration -> duration >= 20L));
             releaseTool.countDown();
             assertThat(toolExited.await(1, TimeUnit.SECONDS)).isTrue();
             Thread.sleep(100);
             assertThat(persisted).hasSize(persistedAtTerminal);
+            verify(pendingActions, never()).prepare(anyLong(), anyLong(), any(), anyString());
             verify(messages, never()).completeAssistant(anyLong(), anyString(), anyString(),
                     anyInt(), anyInt(), anyLong(), anyLong());
             verify(messages, times(1)).failAssistant(anyLong(), anyString(),
@@ -395,7 +418,7 @@ class AgentOrchestratorTest {
                         .build()))), text("confirm when ready"));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
-                () -> NOW, new AgentResponseAssembler(json));
+                () -> NOW, new AgentResponseAssembler(json), executionPool);
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
@@ -445,7 +468,7 @@ class AgentOrchestratorTest {
         CountDownLatch occupied = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AgentExecutionPool saturatedPool = new AgentExecutionPool(1, 0);
-        saturatedPool.submit(() -> {
+        AgentExecutionPool.Execution<Void> blocker = saturatedPool.submit(() -> {
             occupied.countDown();
             release.await();
             return null;
@@ -466,7 +489,11 @@ class AgentOrchestratorTest {
                     org.mockito.ArgumentMatchers.eq("AGENT_BUSY"), anyLong());
         } finally {
             release.countDown();
-            saturatedPool.close();
+            try {
+                assertThat(blocker.await(Duration.ofSeconds(1))).isTrue();
+            } finally {
+                saturatedPool.close();
+            }
         }
     }
 

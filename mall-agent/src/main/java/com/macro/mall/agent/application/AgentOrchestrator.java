@@ -16,12 +16,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -43,6 +39,7 @@ import reactor.core.scheduler.Schedulers;
 public class AgentOrchestrator {
 
     private static final int HISTORY_LIMIT = 40;
+    private static final Duration CANCELLATION_JOIN_BUDGET = Duration.ofMillis(100);
 
     private final ChatModel chatModel;
     private final ShoppingToolFactory toolFactory;
@@ -53,12 +50,14 @@ public class AgentOrchestrator {
     private final AgentProperties properties;
     private final AgentClock clock;
     private final AgentResponseAssembler assembler;
+    private final AgentExecutionPool executionPool;
 
     public AgentOrchestrator(ChatModel chatModel, ShoppingToolFactory toolFactory,
                              ConversationRepository conversations, AgentMessageRepository messages,
                              AgentToolCallRepository toolCalls, AgentEventRepository events,
                              AgentProperties properties, AgentClock clock,
-                             AgentResponseAssembler assembler) {
+                             AgentResponseAssembler assembler,
+                             AgentExecutionPool executionPool) {
         this.chatModel = chatModel;
         this.toolFactory = toolFactory;
         this.conversations = conversations;
@@ -68,6 +67,7 @@ public class AgentOrchestrator {
         this.properties = properties;
         this.clock = clock;
         this.assembler = assembler;
+        this.executionPool = executionPool;
     }
 
     public Flux<AgentEvent> stream(AgentTurnCommand command) {
@@ -98,7 +98,7 @@ public class AgentOrchestrator {
                     .timeout(properties.turnTimeout())
                     .onErrorResume(TimeoutException.class, failure -> {
                         state.requestTurnCancellation();
-                        state.awaitExecutionFinished();
+                        state.awaitExecutionFinished(CANCELLATION_JOIN_BUDGET);
                         return Mono.just(failTurn(state, "TURN_TIMEOUT"));
                     });
             return work
@@ -129,23 +129,16 @@ public class AgentOrchestrator {
         int inputTokens = 0;
         int outputTokens = 0;
 
-        while (!state.terminated()) {
+        while (!state.terminated() && !state.turnCancellationRequested()) {
             Prompt prompt = new Prompt(List.copyOf(history), options);
-            ChatResponse response;
-            try {
-                response = chatModel.call(prompt);
-            } catch (Exception modelFailure) {
-                if (state.turnCancellationRequested()) {
-                    return emitted;
-                }
-                if (containsTimeout(modelFailure)) {
-                    return finishFailure(emitted, state, "MODEL_TIMEOUT");
-                }
-                return finishFailure(emitted, state, "MODEL_CALL_FAILED");
-            }
+            ModelResult modelResult = executeModel(prompt, state);
             if (state.terminated() || state.turnCancellationRequested()) {
                 return emitted;
             }
+            if (!modelResult.succeeded()) {
+                return finishFailure(emitted, state, modelResult.errorCode());
+            }
+            ChatResponse response = modelResult.response();
             if (response == null || response.getResult() == null
                     || response.getResult().getOutput() == null) {
                 return finishFailure(emitted, state, "MODEL_RESPONSE_INVALID");
@@ -179,6 +172,9 @@ public class AgentOrchestrator {
             history.add(output);
             List<ToolResponseMessage.ToolResponse> toolResponses = new ArrayList<>();
             for (AssistantMessage.ToolCall requested : output.getToolCalls()) {
+                if (state.terminated() || state.turnCancellationRequested()) {
+                    return emitted;
+                }
                 if (!state.consumeToolCall()) {
                     return finishFailure(emitted, state, "TOOL_BUDGET_EXCEEDED");
                 }
@@ -200,16 +196,19 @@ public class AgentOrchestrator {
                         requested.name(), auditId, clock.now()), state);
 
                 ToolResult toolResult = executeTool(callback, requested.arguments(), state);
-                if (state.turnCancellationRequested()) {
-                    return emitted;
-                }
                 if (!toolResult.succeeded()) {
                     toolCalls.fail(auditId, toolResult.errorCode(), toolResult.durationMs());
                     persist(emitted, AgentEvents.toolFailed(state.conversationId(),
                             state.assistantMessageId(), state.nextSequence(), state.traceId(),
                             requested.name(), auditId, toolResult.durationMs(),
                             toolResult.errorCode(), clock.now()), state);
+                    if (state.turnCancellationRequested()) {
+                        return emitted;
+                    }
                     return finishFailure(emitted, state, toolResult.errorCode());
+                }
+                if (state.turnCancellationRequested()) {
+                    return emitted;
                 }
 
                 String result = toolResult.result();
@@ -239,59 +238,82 @@ public class AgentOrchestrator {
         return emitted;
     }
 
+    private ModelResult executeModel(Prompt prompt, ExecutionState state) {
+        AgentExecutionPool.Execution<ChatResponse> execution;
+        try {
+            execution = executionPool.submit(() -> chatModel.call(prompt));
+        } catch (RejectedExecutionException rejected) {
+            return new ModelResult(null, "AGENT_BUSY");
+        }
+        try {
+            execution.await();
+            Throwable failure = execution.failure();
+            if (failure == null) {
+                return new ModelResult(execution.result(), null);
+            }
+            return new ModelResult(null, containsTimeout(failure)
+                    ? "MODEL_TIMEOUT" : "MODEL_CALL_FAILED");
+        } catch (InterruptedException interrupted) {
+            state.requestTurnCancellation();
+            execution.cancel();
+            boolean joined = awaitCancellation(execution);
+            Thread.currentThread().interrupt();
+            return new ModelResult(null,
+                    joined ? "MODEL_TIMEOUT" : "MODEL_CANCELLATION_PENDING");
+        }
+    }
+
     private ToolResult executeTool(ToolCallback callback, String arguments,
                                    ExecutionState state) {
         long startedNanos = System.nanoTime();
         long sideEffectEpochBeforeCall = state.sideEffectEpoch();
-        CountDownLatch taskFinished = new CountDownLatch(1);
-        AtomicBoolean completedSuccessfully = new AtomicBoolean();
-        AtomicReference<String> completedResult = new AtomicReference<>();
-        AtomicReference<Throwable> completedFailure = new AtomicReference<>();
-        FutureTask<Void> task = new FutureTask<>(() -> {
-            try {
-                completedResult.set(callback.call(arguments));
-                completedSuccessfully.set(true);
-            } catch (RuntimeException failure) {
-                completedFailure.set(failure);
-            }
-            return null;
-        });
-        Schedulers.boundedElastic().schedule(() -> {
-            try {
-                task.run();
-            } finally {
-                taskFinished.countDown();
-            }
-        });
+        AgentExecutionPool.Execution<String> execution;
         try {
-            task.get(properties.toolTimeout().toNanos(), TimeUnit.NANOSECONDS);
-            return completedToolResult(completedSuccessfully.get(), completedResult.get(),
-                    completedFailure.get(), startedNanos);
-        } catch (TimeoutException failure) {
+            execution = executionPool.submit(() -> callback.call(arguments));
+        } catch (RejectedExecutionException rejected) {
+            return new ToolResult(null, "AGENT_BUSY", elapsedMillis(startedNanos));
+        }
+        try {
+            if (execution.await(properties.toolTimeout())) {
+                return completedToolResult(execution.result(), execution.failure(), startedNanos);
+            }
             state.requestToolCancellation();
-            task.cancel(true);
-            ExecutionState.awaitUninterruptibly(taskFinished);
+            execution.cancel();
+            boolean joined = execution.await(CANCELLATION_JOIN_BUDGET);
+            if (!joined) {
+                return new ToolResult(null, "TOOL_CANCELLATION_PENDING",
+                        elapsedMillis(startedNanos));
+            }
             if (state.sideEffectEpoch() != sideEffectEpochBeforeCall
-                    && completedSuccessfully.get()) {
+                    && execution.failure() == null) {
                 state.clearToolCancellation();
-                return new ToolResult(completedResult.get() == null ? "{}"
-                        : completedResult.get(), null, elapsedMillis(startedNanos));
+                return new ToolResult(execution.result() == null ? "{}" : execution.result(),
+                        null, elapsedMillis(startedNanos));
             }
             return new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis());
-        } catch (InterruptedException failure) {
+        } catch (InterruptedException interrupted) {
             state.requestTurnCancellation();
-            task.cancel(true);
-            ExecutionState.awaitUninterruptibly(taskFinished);
+            execution.cancel();
+            boolean joined = awaitCancellation(execution);
             Thread.currentThread().interrupt();
-            return new ToolResult(null, "TURN_TIMEOUT", elapsedMillis(startedNanos));
-        } catch (java.util.concurrent.ExecutionException impossibleWrapperFailure) {
-            return new ToolResult(null, "TOOL_EXECUTION_FAILED", elapsedMillis(startedNanos));
+            return new ToolResult(null,
+                    joined ? "TOOL_TIMEOUT" : "TOOL_CANCELLATION_PENDING",
+                    elapsedMillis(startedNanos));
         }
     }
 
-    private ToolResult completedToolResult(boolean succeeded, String result, Throwable failure,
+    private boolean awaitCancellation(AgentExecutionPool.Execution<?> execution) {
+        try {
+            return execution.await(CANCELLATION_JOIN_BUDGET);
+        } catch (InterruptedException repeatedInterrupt) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private ToolResult completedToolResult(String result, Throwable failure,
                                            long startedNanos) {
-        if (succeeded) {
+        if (failure == null) {
             return new ToolResult(result == null ? "{}" : result, null,
                     elapsedMillis(startedNanos));
         }
@@ -397,6 +419,13 @@ public class AgentOrchestrator {
     }
 
     private record ToolResult(String result, String errorCode, long durationMs) {
+
+        boolean succeeded() {
+            return errorCode == null;
+        }
+    }
+
+    private record ModelResult(ChatResponse response, String errorCode) {
 
         boolean succeeded() {
             return errorCode == null;

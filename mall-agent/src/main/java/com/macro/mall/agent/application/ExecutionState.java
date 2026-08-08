@@ -124,27 +124,21 @@ public final class ExecutionState {
         return executionClaimed.compareAndSet(false, true);
     }
 
-    public void awaitExecutionFinished() {
-        awaitUninterruptibly(executionFinished);
+    public boolean awaitExecutionFinished(Duration timeout) {
+        if (timeout == null || timeout.isNegative()) {
+            throw new IllegalArgumentException("Invalid execution join timeout");
+        }
+        try {
+            return executionFinished.await(timeout.toNanos(),
+                    java.util.concurrent.TimeUnit.NANOSECONDS);
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     public long elapsedMillis() {
         return Math.max(0L, (System.nanoTime() - startedNanos) / 1_000_000L);
-    }
-
-    static void awaitUninterruptibly(CountDownLatch latch) {
-        boolean interrupted = false;
-        while (true) {
-            try {
-                latch.await();
-                break;
-            } catch (InterruptedException failure) {
-                interrupted = true;
-            }
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     private static long saturatingAdd(long left, long right) {
