@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -28,6 +27,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.ai.chat.messages.UserMessage;
+import com.macro.mall.agent.application.AgentExecutionPool;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,7 +35,6 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -71,7 +70,7 @@ class AgentShoppingFlowIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired StrictShoppingFixtureChatModel fixtureModel;
-    @Autowired ConfigurableApplicationContext context;
+    @Autowired AgentExecutionPool executionPool;
 
     private HttpClient http;
 
@@ -111,7 +110,9 @@ class AgentShoppingFlowIntegrationTest {
                 json.createObjectNode().put("content", REQUEST).toString());
         List<SseEvent> live = liveResponse.events();
         assertThat(liveResponse.status()).isEqualTo(200);
-        assertThat(live).extracting(SseEvent::event).containsExactlyElementsOf(EXPECTED_EVENTS);
+        assertThat(live).withFailMessage("compare tool result was %s",
+                        fixtureModel.observedToolResults().get(3))
+                .extracting(SseEvent::event).containsExactlyElementsOf(EXPECTED_EVENTS);
         assertThat(live).allSatisfy(event -> {
             assertThat(event.id()).isEqualTo(event.data().path("sequence").asLong());
             assertThat(event.event()).isEqualTo(event.data().path("type").asText());
@@ -138,12 +139,15 @@ class AgentShoppingFlowIntegrationTest {
         assertProductCards(productArtifacts.get(1).data().path("products"),
                 Set.of(1001L, 1002L, 1003L));
 
+        assertThat(live).withFailMessage("compare tool result was %s",
+                fixtureModel.observedToolResults().get(3))
+                .anyMatch(event -> "artifact.comparison".equals(event.event()));
         SseEvent comparisonEvent = only(live, "artifact.comparison");
         JsonNode comparison = comparisonEvent.data().path("comparison");
         assertThat(comparison.path("schemaVersion").asText()).isEqualTo("v1");
         assertThat(comparison.path("missingProductIds")).isEmpty();
         assertThat(comparison.path("observedAt").asText()).isNotBlank();
-        assertThat(comparison.path("dimensions").findValuesAsText(""));
+        assertThat(comparison.path("dimensions")).isNotEmpty();
         assertThat(comparison.path("products").findValues("productId").stream()
                 .map(JsonNode::longValue)).containsExactly(1001L, 1002L, 1003L);
 
@@ -214,11 +218,7 @@ class AgentShoppingFlowIntegrationTest {
                 "dashscope.aliyuncs.com", "communications link failure", "redisconnectionfailure",
                 "mongosocketopenexception", "amqpconnectexception", "localhost:3306",
                 "localhost:6379", "localhost:27017", "localhost:5672");
-    }
-
-    @AfterAll
-    void stopServerAndVerifyAgentWorkersTerminate() throws Exception {
-        context.close();
+        executionPool.close();
         long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
         while (hasAgentWorkers() && System.nanoTime() < deadline) {
             TimeUnit.MILLISECONDS.sleep(20);
