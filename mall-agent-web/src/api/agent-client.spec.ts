@@ -1,0 +1,142 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  AgentApiError,
+  AgentProtocolError,
+  consumeAgentStream,
+  createAgentClient,
+} from './agent-client'
+import type { AgentSseEvent } from './agent-types'
+
+const base = {
+  traceId: 'trace-1', conversationId: 7, messageId: 9,
+  occurredAt: '2026-08-09T01:02:03Z',
+}
+
+function bytesStream(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) { chunks.forEach(chunk => controller.enqueue(chunk)); controller.close() },
+  })
+}
+
+function textStream(...chunks: string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder()
+  return bytesStream(chunks.map(chunk => encoder.encode(chunk)))
+}
+
+function frame(type: string, sequence: number, data: object = {}) {
+  return `id: ${sequence}\nevent: ${type}\ndata: ${JSON.stringify({ type, sequence, ...base, ...data })}\n\n`
+}
+
+describe('consumeAgentStream', () => {
+  it('decodes fragmented multibyte UTF-8 and fragmented lines', async () => {
+    const encoded = new TextEncoder().encode(frame('message.delta', 0, { delta: '推荐' }))
+    const split = encoded.findIndex(byte => byte > 127) + 1
+    const events: AgentSseEvent[] = []
+    await consumeAgentStream(bytesStream([
+      encoded.slice(0, 5), encoded.slice(5, split), encoded.slice(split, split + 1), encoded.slice(split + 1),
+    ]), event => events.push(event))
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ type: 'message.delta', sequence: 0, delta: '推荐' })
+  })
+
+  it('handles BOM, CRLF, comments, empty frames and multiline data', async () => {
+    const json = JSON.stringify({ type: 'message.delta', sequence: 0, ...base, delta: '中\n文' })
+    const split = json.indexOf('"delta"')
+    const source = `\uFEFF: heartbeat\r\n\r\nid: 0\r\nevent: message.delta\r\ndata: ${json.slice(0, split)}\r\ndata: ${json.slice(split)}\r\n\r\n`
+    const events: AgentSseEvent[] = []
+    await consumeAgentStream(textStream(source), event => events.push(event))
+    expect(events[0]).toMatchObject({ sequence: 0, delta: '中\n文' })
+  })
+
+  it('flushes a final complete frame at EOF without a blank separator', async () => {
+    const events: AgentSseEvent[] = []
+    const final = frame('message.completed', 2, { status: 'COMPLETED', usage: { inputCount: 1, outputCount: 2, totalCount: 3, cachedCount: 0 } }).trimEnd()
+    await consumeAgentStream(textStream(final), event => events.push(event))
+    expect(events).toHaveLength(1)
+    expect(events[0]?.type).toBe('message.completed')
+  })
+
+  it.each([
+    ['event mismatch', `id: 0\nevent: message.started\ndata: ${JSON.stringify({ type: 'message.delta', sequence: 0, ...base, delta: 'x' })}\n\n`],
+    ['id mismatch', `id: 1\nevent: message.delta\ndata: ${JSON.stringify({ type: 'message.delta', sequence: 0, ...base, delta: 'x' })}\n\n`],
+    ['unknown type', `id: 0\nevent: model.reasoning\ndata: ${JSON.stringify({ type: 'model.reasoning', sequence: 0, ...base })}\n\n`],
+    ['malformed json', 'id: 0\nevent: message.delta\ndata: {no}\n\n'],
+    ['unsafe integer', `id: 0\nevent: message.delta\ndata: ${JSON.stringify({ type: 'message.delta', sequence: 0, ...base, conversationId: 9007199254740992, delta: 'x' })}\n\n`],
+    ['identity field', `id: 0\nevent: message.delta\ndata: ${JSON.stringify({ type: 'message.delta', sequence: 0, ...base, memberId: 1, delta: 'x' })}\n\n`],
+  ])('rejects %s', async (_name, source) => {
+    await expect(consumeAgentStream(textStream(source), () => undefined)).rejects.toBeInstanceOf(AgentProtocolError)
+  })
+
+  it('rejects an oversized unterminated frame', async () => {
+    await expect(consumeAgentStream(textStream(`data: ${'x'.repeat(257)}`), () => undefined, { maxBufferBytes: 256 }))
+      .rejects.toMatchObject({ code: 'SSE_BUFFER_LIMIT' })
+  })
+})
+
+describe('agent API client', () => {
+  it('POSTs streaming messages with cookies and no client identity', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
+      textStream(frame('message.started', 0, { status: 'STARTED' })),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream;charset=UTF-8' } },
+    ))
+    const events: AgentSseEvent[] = []
+    await createAgentClient({ fetch: fetcher }).streamMessage(7, '帮我选', event => events.push(event))
+    const [url, init] = fetcher.mock.calls[0]!
+    expect(url).toBe('/agent/conversations/7/messages')
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' })
+    expect(new Headers(init?.headers).get('Accept')).toBe('text/event-stream')
+    expect(JSON.parse(String(init?.body))).toEqual({ content: '帮我选' })
+    expect(String(init?.body)).not.toMatch(/member|user|token|key/i)
+    expect(events).toHaveLength(1)
+  })
+
+  it.each([
+    ['non-SSE', new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }), 'INVALID_CONTENT_TYPE'],
+    ['missing body', new Response(null, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }), 'MISSING_RESPONSE_BODY'],
+  ])('rejects %s successful responses', async (_name, response, code) => {
+    const client = createAgentClient({ fetch: vi.fn(async () => response) })
+    await expect(client.streamMessage(1, 'x', () => undefined)).rejects.toMatchObject({ code })
+  })
+
+  it('returns stable HTTP errors without leaking untrusted response content', async () => {
+    const secret = 'Bearer top-secret'
+    const response = new Response(JSON.stringify({ code: 'RATE_LIMITED', message: secret, traceId: 'trace-safe' }), {
+      status: 429, headers: { 'Content-Type': 'application/json' },
+    })
+    const client = createAgentClient({ fetch: vi.fn(async () => response) })
+    const error = await client.streamMessage(1, 'x', () => undefined).catch(value => value)
+    expect(error).toBeInstanceOf(AgentApiError)
+    expect(error).toMatchObject({ status: 429, code: 'RATE_LIMITED', traceId: 'trace-safe' })
+    expect(String(error)).not.toContain(secret)
+  })
+
+  it('normalizes aborts as a stable interrupted error', async () => {
+    const fetcher = vi.fn(async () => { throw new DOMException('stopped', 'AbortError') })
+    await expect(createAgentClient({ fetch: fetcher }).streamMessage(1, 'x', () => undefined))
+      .rejects.toMatchObject({ code: 'REQUEST_ABORTED', interrupted: true })
+  })
+
+  it('provides typed REST create/list/detail/delete/confirm/cancel calls', async () => {
+    const now = '2026-08-09T01:02:03Z'
+    const queue = [
+      { code: 200, message: 'success', data: { id: 1, title: 'T', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: now, createdAt: now, updatedAt: now } },
+      { code: 200, message: 'success', data: { items: [], page: 0, size: 20, hasNext: false } },
+      { code: 200, message: 'success', data: { id: 1, title: 'T', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: now, createdAt: now, updatedAt: now, messages: [] } },
+      { code: 200, message: 'success', data: null },
+      { code: 200, message: 'success', data: { actionId: 5, cartItemId: 8, quantity: 1, replayed: false } },
+      { code: 200, message: 'success', data: null },
+    ]
+    const fetcher = vi.fn(async () => Response.json(queue.shift()))
+    const client = createAgentClient({ fetch: fetcher })
+    await expect(client.createConversation('T')).resolves.toMatchObject({ id: 1 })
+    await expect(client.listConversations()).resolves.toMatchObject({ page: 0 })
+    await expect(client.getConversation(1)).resolves.toMatchObject({ messages: [] })
+    await expect(client.deleteConversation(1)).resolves.toBeUndefined()
+    await expect(client.confirmAction(5)).resolves.toMatchObject({ actionId: 5 })
+    await expect(client.cancelAction(5)).resolves.toBeUndefined()
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      '/agent/conversations', '/agent/conversations?page=0&size=20', '/agent/conversations/1',
+      '/agent/conversations/1', '/agent/actions/5/confirm', '/agent/actions/5/cancel',
+    ])
+  })
+})
