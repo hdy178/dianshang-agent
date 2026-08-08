@@ -22,6 +22,16 @@ class AgentPropertiesTest {
                     "mall.agent.pending-action-ttl=10m",
                     "mall.agent.conversation-retention-days=90");
 
+    private final ApplicationContextRunner defaultModelContextRunner = new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(ConfigurationPropertiesAutoConfiguration.class))
+            .withUserConfiguration(AgentCoreConfiguration.class)
+            .withPropertyValues(
+                    "mall.agent.max-tool-calls=5",
+                    "mall.agent.turn-timeout=45s",
+                    "mall.agent.tool-timeout=3s",
+                    "mall.agent.pending-action-ttl=10m",
+                    "mall.agent.conversation-retention-days=90");
+
     @Test
     void bindsEnterpriseDefaults() {
         contextRunner.run(context -> {
@@ -33,6 +43,14 @@ class AgentPropertiesTest {
             assertThat(properties.pendingActionTtl()).isEqualTo(Duration.ofMinutes(10));
             assertThat(properties.conversationRetentionDays()).isEqualTo(90);
             assertThat(properties.mockEnabled()).isFalse();
+        });
+    }
+
+    @Test
+    void usesQwenPlusWhenModelIsOmitted() {
+        defaultModelContextRunner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(AgentProperties.class).model()).isEqualTo("qwen-plus");
         });
     }
 }
