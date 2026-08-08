@@ -688,7 +688,7 @@ class AgentOrchestratorTest {
                 new com.macro.mall.agent.api.sse.AgentSseMapper()
                         .toServerSentEvent(liveArtifact).data();
         com.fasterxml.jackson.databind.JsonNode liveComparison =
-                json.valueToTree(liveData.comparison());
+                json.readTree(json.writeValueAsString(liveData.comparison()));
         com.fasterxml.jackson.databind.JsonNode detailComparison = detail.messages().get(0)
                 .structuredContent().at("/artifacts/0/comparison");
 

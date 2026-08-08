@@ -53,14 +53,22 @@ class AgentEventTest {
 
     @Test
     void preservesTypedNestedSseStructuresAndMakesAllOutputsImmutable() {
+        Map<String, Object> comparison = Map.of(
+                "schemaVersion", "v1",
+                "products", List.of(Map.of("productId", 100L, "name", "laptop",
+                        "price", 5999.00d, "inStock", true)),
+                "dimensions", List.of("price", "battery"),
+                "rows", List.of(Map.of("dimension", "battery", "values", List.of(
+                        Map.of("productId", 100L, "value", "18 hours")))),
+                "missingProductIds", List.of(200L),
+                "observedAt", "2026-08-09T00:00:00Z",
+                "summary", "Compared 1 product across 2 dimensions");
         AgentEvent event = eventWith(Map.of(
                 "products", List.of(Map.of(
                         "productId", 100L, "skuId", 101L, "name", "laptop", "subtitle", "thin",
                         "imageUrl", "https://example.test/laptop.png", "price", 5999.00d, "score", 0.98d,
                         "inStock", true, "stock", 8)),
-                "comparison", Map.of(
-                        "leftProductId", 100L, "rightProductId", 200L, "winnerProductId", 100L,
-                        "summary", "longer battery", "dimensionCount", 4),
+                "comparison", comparison,
                 "action", Map.of(
                         "pendingActionId", 7L, "productId", 100L, "skuId", 101L, "quantity", 1,
                         "actionType", "ADD_TO_CART", "status", "PENDING", "expiresAt", "2026-08-09T00:10:00Z",
@@ -74,9 +82,12 @@ class AgentEventTest {
                 "productId", 100L, "skuId", 101L, "name", "laptop", "subtitle", "thin",
                 "imageUrl", "https://example.test/laptop.png", "price", 5999.00d, "score", 0.98d,
                 "inStock", true, "stock", 8)));
-        assertThat(event.data()).containsEntry("comparison", Map.of(
-                "leftProductId", 100L, "rightProductId", 200L, "winnerProductId", 100L,
-                "summary", "longer battery", "dimensionCount", 4));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sanitizedComparison =
+                (Map<String, Object>) event.data().get("comparison");
+        assertThat(sanitizedComparison).containsKeys("schemaVersion", "products", "dimensions",
+                "rows", "missingProductIds", "observedAt", "summary");
+        assertThat(sanitizedComparison.toString()).contains("laptop", "battery", "18 hours");
         assertThat(event.data()).containsEntry("action", Map.of(
                 "pendingActionId", 7L, "productId", 100L, "skuId", 101L, "quantity", 1,
                 "actionType", "ADD_TO_CART", "status", "PENDING", "expiresAt", "2026-08-09T00:10:00Z",

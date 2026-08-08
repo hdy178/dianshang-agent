@@ -41,12 +41,6 @@ public record AgentEvent(long conversationId, long messageId, long sequence,
             Map.entry("price", FieldType.NUMBER),
             Map.entry("score", FieldType.NUMBER),
             Map.entry("inStock", FieldType.BOOLEAN));
-    private static final Map<String, FieldType> COMPARISON_SCHEMA = Map.ofEntries(
-            Map.entry("leftProductId", FieldType.NON_NEGATIVE_INTEGER),
-            Map.entry("rightProductId", FieldType.NON_NEGATIVE_INTEGER),
-            Map.entry("winnerProductId", FieldType.NON_NEGATIVE_INTEGER),
-            Map.entry("dimensionCount", FieldType.NON_NEGATIVE_INTEGER),
-            Map.entry("summary", FieldType.STRING));
     private static final Map<String, FieldType> ACTION_SCHEMA = Map.ofEntries(
             Map.entry("pendingActionId", FieldType.NON_NEGATIVE_INTEGER),
             Map.entry("productId", FieldType.NON_NEGATIVE_INTEGER),
@@ -98,7 +92,8 @@ public record AgentEvent(long conversationId, long messageId, long sequence,
             return sanitizeProducts(value);
         }
         if ("comparison".equals(key)) {
-            return sanitizeObject(value, COMPARISON_SCHEMA);
+            ComparisonProjection comparison = ComparisonProjection.from(value);
+            return comparison == null ? null : comparison.toMap();
         }
         if ("action".equals(key)) {
             return sanitizeObject(value, ACTION_SCHEMA);

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.macro.mall.agent.application.AgentApplicationException;
 import com.macro.mall.agent.domain.model.AgentEvent;
 import com.macro.mall.agent.domain.model.AgentEventType;
+import com.macro.mall.agent.domain.model.ComparisonProjection;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -95,11 +96,8 @@ public class AgentSseMapper {
         return List.copyOf(result);
     }
 
-    private static ComparisonData comparison(Object value) {
-        if (!(value instanceof Map<?, ?> map)) return null;
-        return new ComparisonData(longValue(map, "leftProductId"),
-                longValue(map, "rightProductId"), longValue(map, "winnerProductId"),
-                integerValue(map, "dimensionCount"), stringValue(map, "summary"));
+    private static ComparisonProjection comparison(Object value) {
+        return ComparisonProjection.from(value);
     }
 
     private static ActionData action(Object value) {
@@ -138,17 +136,13 @@ public class AgentSseMapper {
                                String toolName, Long toolCallId, String toolStatus,
                                Long durationMs, Integer resultCount, String errorCode,
                                String artifactType, String artifactId, List<ProductData> products,
-                               ComparisonData comparison, ActionData action, Long latencyMs,
+                               ComparisonProjection comparison, ActionData action, Long latencyMs,
                                UsageData usage) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ProductData(Long productId, Long skuId, String name, String subtitle,
                               String imageUrl, BigDecimal price, Integer stock, Boolean inStock) {
-    }
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record ComparisonData(Long leftProductId, Long rightProductId, Long winnerProductId,
-                                 Integer dimensionCount, String summary) {
     }
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ActionData(Long pendingActionId, Long productId, Long skuId, Integer quantity,

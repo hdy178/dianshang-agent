@@ -19,21 +19,26 @@ class AgentResponseAssemblerTest {
 
         Map<String, Object> live = assembler.artifactData("compareProducts", result);
         turn.record("compareProducts", result);
-        JsonNode liveComparison = json.valueToTree(live.get("comparison"));
+        JsonNode liveComparison = json.readTree(json.writeValueAsString(live.get("comparison")));
         JsonNode storedComparison = json.readTree(turn.structuredContent())
                 .at("/artifacts/0/comparison");
 
         assertThat(storedComparison).isEqualTo(liveComparison);
         assertThat(liveComparison.path("schemaVersion").asText()).isEqualTo("v1");
-        assertThat(liveComparison.path("products").toString()).contains(
-                "\"productId\":10", "\"name\":\"Alpha\"", "\"price\":999.50",
-                "\"inStock\":true", "\"productId\":11", "\"inStock\":false");
+        assertThat(liveComparison.at("/products/0/productId").asLong()).isEqualTo(10L);
+        assertThat(liveComparison.at("/products/0/name").asText()).isEqualTo("Alpha");
+        assertThat(liveComparison.at("/products/0/price").decimalValue())
+                .isEqualByComparingTo("999.50");
+        assertThat(liveComparison.at("/products/0/inStock").asBoolean()).isTrue();
+        assertThat(liveComparison.at("/products/1/inStock").asBoolean()).isFalse();
         assertThat(liveComparison.path("dimensions").toString())
                 .isEqualTo("[\"price\",\"stock\",\"battery\"]");
-        assertThat(liveComparison.path("rows").toString()).contains(
-                "\"dimension\":\"price\"", "\"value\":999.50",
-                "\"dimension\":\"stock\"", "\"value\":3",
-                "\"dimension\":\"battery\"", "\"value\":\"18 hours\"");
+        assertThat(liveComparison.at("/rows/0/dimension").asText()).isEqualTo("price");
+        assertThat(liveComparison.at("/rows/0/values/0/value").decimalValue())
+                .isEqualByComparingTo("999.50");
+        assertThat(liveComparison.at("/rows/1/values/0/value").asLong()).isEqualTo(3L);
+        assertThat(liveComparison.at("/rows/2/values/0/value").asText())
+                .isEqualTo("18 hours");
         assertThat(liveComparison.path("missingProductIds").toString()).isEqualTo("[12]");
         assertThat(liveComparison.path("observedAt").asText())
                 .isEqualTo("2026-08-08T10:00:00Z");

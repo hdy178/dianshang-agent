@@ -5,8 +5,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.macro.mall.agent.domain.model.ComparisonProjection;
+import com.macro.mall.agent.domain.model.ComparisonProjection.Product;
+import com.macro.mall.agent.domain.model.ComparisonProjection.Row;
+import com.macro.mall.agent.domain.model.ComparisonProjection.Value;
+import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,11 +72,9 @@ public final class AgentResponseAssembler {
                     safeProducts((ArrayNode) root.path("products")));
         }
         if ("compareProducts".equals(toolName)) {
-            Map<String, Object> comparison = new LinkedHashMap<>();
-            comparison.put("dimensionCount", root.path("dimensions").isArray()
-                    ? root.path("dimensions").size() : 0);
-            comparison.put("summary", "Comparison assembled from verified catalog data");
-            return Map.of("artifactType", "comparison", "comparison", comparison);
+            ComparisonProjection comparison = comparisonProjection(root);
+            return comparison == null ? Map.of() : Map.of(
+                    "artifactType", "comparison", "comparison", comparison.toMap());
         }
         return Map.of();
     }
@@ -102,7 +107,7 @@ public final class AgentResponseAssembler {
                 new java.util.ArrayList<>();
 
         public void record(String toolName, String result) {
-            Map<String, Object> artifact = structuredArtifactData(toolName, result);
+            Map<String, Object> artifact = artifactData(toolName, result);
             if (!artifact.isEmpty()) artifacts.add(artifact);
             Map<String, Object> action = actionData(toolName, result);
             if (action.get("action") instanceof Map<?, ?> safeAction) {
@@ -125,26 +130,106 @@ public final class AgentResponseAssembler {
         }
     }
 
-    private Map<String, Object> structuredArtifactData(String toolName, String result) {
-        if (!"compareProducts".equals(toolName)) {
-            return artifactData(toolName, result);
-        }
-        JsonNode root = readObject(result);
-        List<Map<String, Object>> products = root.path("products").isArray()
-                ? safeProducts((ArrayNode) root.path("products")) : List.of();
-        List<Long> productIds = products.stream()
-                .map(product -> product.get("productId"))
-                .filter(Number.class::isInstance)
-                .map(Number.class::cast)
-                .map(Number::longValue)
+    private static ComparisonProjection comparisonProjection(JsonNode root) {
+        if (!root.path("products").isArray()) return null;
+        List<String> dimensions = comparisonDimensions(root.path("dimensions"));
+        List<ComparisonProduct> sourceProducts = comparisonProducts(root.path("products"));
+        List<Product> products = sourceProducts.stream().map(ComparisonProduct::projection)
                 .toList();
-        Map<String, Object> comparison = new LinkedHashMap<>();
-        comparison.put("productIds", productIds);
-        comparison.put("dimensions", safeTextList(root.path("dimensions"), 10, 64));
-        comparison.put("summary", "Comparison assembled from verified catalog data");
-        comparison.put("missingProductIds", safePositiveLongs(root.path("missingProductIds"), 8));
-        copyText(root, comparison, "observedAt", 80);
-        return Map.of("artifactType", "comparison", "comparison", Map.copyOf(comparison));
+        List<Row> rows = new ArrayList<>();
+        for (String dimension : dimensions) {
+            List<Value> values = new ArrayList<>();
+            for (ComparisonProduct product : sourceProducts) {
+                Object value = product.value(dimension);
+                if (value == null) continue;
+                try {
+                    values.add(new Value(product.projection().productId(), value));
+                } catch (IllegalArgumentException sensitiveOrMalformed) {
+                    // Omit unsafe attribute values rather than passing tool data through.
+                }
+            }
+            rows.add(new Row(dimension, values));
+        }
+        String observedAt = root.path("observedAt").isTextual()
+                ? root.path("observedAt").textValue() : null;
+        String productWord = products.size() == 1 ? " product" : " products";
+        String dimensionWord = dimensions.size() == 1 ? " dimension" : " dimensions";
+        String summary = "Compared " + products.size() + productWord + " across "
+                + dimensions.size() + dimensionWord;
+        try {
+            return new ComparisonProjection(ComparisonProjection.SCHEMA_VERSION, products,
+                    dimensions, rows, safePositiveLongs(root.path("missingProductIds"), 8),
+                    observedAt, summary);
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
+    private static List<String> comparisonDimensions(JsonNode value) {
+        if (!value.isArray()) return List.of();
+        LinkedHashSet<String> safe = new LinkedHashSet<>();
+        for (JsonNode item : value) {
+            if (safe.size() >= 10) break;
+            if (item.isTextual() && ComparisonProjection.isSafeText(item.textValue(), 64)) {
+                safe.add(item.textValue());
+            }
+        }
+        return List.copyOf(safe);
+    }
+
+    private static List<ComparisonProduct> comparisonProducts(JsonNode value) {
+        List<ComparisonProduct> products = new ArrayList<>();
+        for (JsonNode item : value) {
+            if (products.size() >= 4) break;
+            if (!item.isObject() || !item.path("productId").isIntegralNumber()
+                    || item.path("productId").longValue() < 1 || !item.path("name").isTextual()
+                    || !ComparisonProjection.isSafeText(item.path("name").textValue(), 200)) {
+                continue;
+            }
+            BigDecimal minimumPrice = null;
+            long stock = 0L;
+            if (item.path("skus").isArray()) {
+                for (JsonNode sku : item.path("skus")) {
+                    if (sku.path("price").isNumber()
+                            && sku.path("price").decimalValue().signum() >= 0
+                            && (minimumPrice == null || sku.path("price").decimalValue()
+                            .compareTo(minimumPrice) < 0)) {
+                        minimumPrice = sku.path("price").decimalValue();
+                    }
+                    if (sku.path("stock").isIntegralNumber() && sku.path("stock").longValue() > 0) {
+                        stock = Math.min(Long.MAX_VALUE - stock, sku.path("stock").longValue())
+                                + stock;
+                    }
+                }
+            }
+            Product projection = new Product(item.path("productId").longValue(),
+                    item.path("name").textValue(), minimumPrice, stock > 0);
+            products.add(new ComparisonProduct(projection, stock,
+                    item.path("attributes").isObject() ? item.path("attributes") : null));
+        }
+        return List.copyOf(products);
+    }
+
+    private record ComparisonProduct(Product projection, long stock, JsonNode attributes) {
+        Object value(String dimension) {
+            return switch (dimension.toLowerCase(java.util.Locale.ROOT)) {
+                case "price" -> projection.price();
+                case "stock" -> stock;
+                case "instock" -> projection.inStock();
+                case "name" -> projection.name();
+                default -> attribute(dimension);
+            };
+        }
+
+        private Object attribute(String dimension) {
+            if (attributes == null) return null;
+            JsonNode value = attributes.get(dimension);
+            if (value == null || !value.isValueNode()) return null;
+            if (value.isTextual()) return value.textValue();
+            if (value.isBoolean()) return value.booleanValue();
+            if (value.isNumber()) return value.decimalValue();
+            return null;
+        }
     }
 
     private String project(String value, Set<String> allowedFields) {
