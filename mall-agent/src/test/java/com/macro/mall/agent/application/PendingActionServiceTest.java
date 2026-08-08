@@ -20,6 +20,7 @@ import com.macro.mall.agent.domain.port.CartPort;
 import com.macro.mall.agent.domain.port.PendingActionRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.sql.SQLException;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 
 @ExtendWith(MockitoExtension.class)
 class PendingActionServiceTest {
@@ -71,6 +75,42 @@ class PendingActionServiceTest {
         assertThat(saved.getValue().conversationId()).isEqualTo(CONVERSATION_ID);
         assertThat(saved.getValue().expiresAt()).isEqualTo(NOW.plus(TTL));
         assertThat(prepared.id()).isEqualTo(ACTION_ID);
+        verifyNoInteractions(cartPort, failureRecorder);
+    }
+
+    @Test
+    void duplicatePrepareHasStableConflictWithoutLeakingConstraintDetails() {
+        when(repository.save(any())).thenThrow(new DuplicateKeyException(
+                "uk_ai_pending_member_idempotency secret=do-not-leak"));
+
+        assertSanitizedPreparationFailure(
+                () -> service.prepare(CONVERSATION_ID, MEMBER_ID, PAYLOAD, "idem-prepare"),
+                "ACTION_ALREADY_PREPARED", HttpStatus.CONFLICT);
+
+        verifyNoInteractions(cartPort, failureRecorder);
+    }
+
+    @Test
+    void genericIntegrityViolationWithMysqlDuplicateRootCauseIsClassifiedAsConflict() {
+        SQLException duplicate = new SQLException(
+                "Duplicate entry secret=do-not-leak", "23000", 1062);
+        when(repository.save(any())).thenThrow(new DataIntegrityViolationException(
+                "constraint uk_ai_pending_member_idempotency", duplicate));
+
+        assertSanitizedPreparationFailure(
+                () -> service.prepare(CONVERSATION_ID, MEMBER_ID, PAYLOAD, "idem-prepare"),
+                "ACTION_ALREADY_PREPARED", HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void ordinaryPreparationPersistenceFailureHasStableServiceUnavailableCode() {
+        when(repository.save(any())).thenThrow(new DataAccessResourceFailureException(
+                "database host secret=do-not-leak"));
+
+        assertSanitizedPreparationFailure(
+                () -> service.prepare(CONVERSATION_ID, MEMBER_ID, PAYLOAD, "idem-prepare"),
+                "ACTION_PREPARATION_FAILED", HttpStatus.SERVICE_UNAVAILABLE);
+
         verifyNoInteractions(cartPort, failureRecorder);
     }
 
@@ -240,6 +280,19 @@ class PendingActionServiceTest {
                     assertThat(exception.code()).isEqualTo(code);
                     assertThat(exception.status()).isEqualTo(status);
                     assertThat(exception.getMessage()).isEqualTo(code);
+                });
+    }
+
+    private static void assertSanitizedPreparationFailure(ThrowingCall call, String code,
+                                                          HttpStatus status) {
+        assertThatThrownBy(call::run)
+                .isInstanceOfSatisfying(AgentApplicationException.class, exception -> {
+                    assertThat(exception.code()).isEqualTo(code);
+                    assertThat(exception.status()).isEqualTo(status);
+                    assertThat(exception.getMessage()).isEqualTo(code);
+                    assertThat(exception.getMessage())
+                            .doesNotContain("constraint", "secret", "do-not-leak");
+                    assertThat(exception.getCause()).isNull();
                 });
     }
 
