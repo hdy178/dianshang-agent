@@ -195,17 +195,42 @@ class PendingActionServiceTest {
     }
 
     @Test
-    void executedTransitionConflictCannotBeReportedAsSuccess() {
+    void cartCrossingExpiryFinalizesWithTheSuccessfulClaimTimestamp() {
+        Instant expiresAt = NOW.plusSeconds(1);
+        AgentClock crossingClock = new SequenceClock(NOW, expiresAt.plusSeconds(1));
+        service = new PendingActionService(
+                new PendingActionTransactionCoordinator(repository),
+                failureRecorder,
+                cartPort,
+                crossingClock,
+                properties());
         when(repository.findOwned(ACTION_ID, MEMBER_ID))
-                .thenReturn(Optional.of(action(PendingActionStatus.PENDING, NOW.plus(TTL), 0L)));
+                .thenReturn(Optional.of(action(PendingActionStatus.PENDING, expiresAt, 0L)));
+        when(repository.markConfirmed(any(), any())).thenReturn(true);
+        when(repository.markExecuted(ACTION_ID, MEMBER_ID, 1L, NOW)).thenReturn(true);
+        when(cartPort.add(any())).thenReturn(new CartMutationResult(88L, 2, false));
+
+        ActionConfirmation result = service.confirm(ACTION_ID, MEMBER_ID);
+
+        assertThat(result.replayed()).isFalse();
+        verify(repository).markExecuted(ACTION_ID, MEMBER_ID, 1L, NOW);
+    }
+
+    @Test
+    void executedTransitionConflictStaysStableOnRetryWithoutRepeatingCart() {
+        when(repository.findOwned(ACTION_ID, MEMBER_ID))
+                .thenReturn(Optional.of(action(PendingActionStatus.PENDING, NOW.plus(TTL), 0L)),
+                        Optional.of(action(PendingActionStatus.CONFIRMED, NOW.plus(TTL), 1L)));
         when(repository.markConfirmed(any(), any())).thenReturn(true);
         when(repository.markExecuted(ACTION_ID, MEMBER_ID, 1L, NOW)).thenReturn(false);
         when(cartPort.add(any())).thenReturn(new CartMutationResult(88L, 2, false));
 
         assertCodeAndStatus(() -> service.confirm(ACTION_ID, MEMBER_ID),
                 "ACTION_FINALIZATION_CONFLICT", HttpStatus.CONFLICT);
+        assertCodeAndStatus(() -> service.confirm(ACTION_ID, MEMBER_ID),
+                "ACTION_FINALIZATION_CONFLICT", HttpStatus.CONFLICT);
 
-        verify(cartPort).add(any());
+        verify(cartPort, times(1)).add(any());
         verifyNoInteractions(failureRecorder);
     }
 
@@ -238,5 +263,20 @@ class PendingActionServiceTest {
     @FunctionalInterface
     private interface ThrowingCall {
         void run();
+    }
+
+    private static final class SequenceClock implements AgentClock {
+
+        private final Instant[] instants;
+        private int index;
+
+        private SequenceClock(Instant... instants) {
+            this.instants = instants;
+        }
+
+        @Override
+        public Instant now() {
+            return instants[Math.min(index++, instants.length - 1)];
+        }
     }
 }
