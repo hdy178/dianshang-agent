@@ -30,4 +30,14 @@ public record PendingAction(
         return new PendingAction(id, conversationId, memberId, payload, payloadHash,
                 idempotencyKey, PendingActionStatus.CONFIRMED, expiresAt, null, version + 1);
     }
+
+    public ConfirmedCartAction toConfirmedCartAction() {
+        if (status != PendingActionStatus.CONFIRMED) {
+            throw new IllegalStateException("Action is not confirmed");
+        }
+        if (!PayloadHasher.sha256(payload).equals(payloadHash)) {
+            throw new IllegalStateException("Action payload does not match hash");
+        }
+        return new ConfirmedCartAction(memberId, payload, idempotencyKey);
+    }
 }
