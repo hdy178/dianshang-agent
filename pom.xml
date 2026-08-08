@@ -17,6 +17,7 @@
         <module>mall-admin</module>
         <module>mall-search</module>
         <module>mall-portal</module>
+        <module>mall-agent</module>
     </modules>
 
     <parent>
@@ -55,6 +56,7 @@
         <mall-security.version>1.0-SNAPSHOT</mall-security.version>
         <commons-lang3.version>3.20.0</commons-lang3.version>
         <bouncycastle.version>1.84</bouncycastle.version>
+        <spring-ai.version>1.1.8</spring-ai.version>
     </properties>
 
     <dependencies>
@@ -89,6 +91,13 @@
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <!--mall通用模块-->
             <dependency>
                 <groupId>com.macro.mall</groupId>
