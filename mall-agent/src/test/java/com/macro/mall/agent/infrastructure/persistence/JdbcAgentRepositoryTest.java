@@ -197,10 +197,11 @@ class JdbcAgentRepositoryTest {
                 {"productIds":[10,"alice@example.com","Bearer leaked-token",11,0,-1,1.5,
                                [13],{"productId":14}],
                  "skuIds":[21,"api_key=key-value","authorization: Bearer auth-token",22,0],
-                 "dimensions":["price","battery","secret=secret-value","prompt=hidden-prompt",
+                 "dimensions":["price","battery","cotton","secret=secret-value","prompt=hidden-prompt",
                                "reasoning=private-reasoning","api key private-key",
                                "authorization credentials","secret material","prompt hidden",
-                               "reasoning trace","chain-of-thought private","%s",
+                               "reasoning trace","chain-of-thought private","CoT private",
+                               "c.o.t. trace","c-o-t hidden","c_o_t internal","C O T private","%s",
                                ["Bearer nested-token"],
                                {"dimensions":["alice@example.com"]}]}
                 """.formatted(overlongDimension), NOW);
@@ -209,12 +210,13 @@ class JdbcAgentRepositoryTest {
 
         assertThat(arguments).containsEntry("productIds", List.of(10, 11));
         assertThat(arguments).containsEntry("skuIds", List.of(21, 22));
-        assertThat(arguments).containsEntry("dimensions", List.of("price", "battery"));
+        assertThat(arguments).containsEntry("dimensions", List.of("price", "battery", "cotton"));
         String persisted = arguments.toString();
         assertThat(persisted).doesNotContain("alice@example.com", "Bearer", "leaked-token",
                 "api_key", "key-value", "authorization", "auth-token", "secret-value",
                 "hidden-prompt", "private-reasoning", "private-key", "credentials", "material",
-                "trace", "chain-of-thought", overlongDimension);
+                "trace", "chain-of-thought", "CoT", "c.o.t.", "c-o-t", "c_o_t", "C O T",
+                overlongDimension);
     }
 
     @Test
