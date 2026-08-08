@@ -1,5 +1,15 @@
 # mall
 
+## AI Agent 本地启动
+
+本地模式使用 H2 和确定性 ChatModel，无需 Docker、外部中间件或通义千问 API Key。Maven 的 `local` profile 仅为本地可运行包提供 H2；默认构建仍将 H2 保持为 test scope。
+
+```shell
+mvn -Plocal -DskipTests -pl mall-portal -am spring-boot:run -Dspring-boot.run.profiles=local
+```
+
+Spring Boot 的 `local` profile group 会自动激活 `agent-mock`，无需额外拼接 profile。
+
 <p>
   <a href="#公众号"><img src="http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/badge/%E5%85%AC%E4%BC%97%E5%8F%B7-macrozheng-blue.svg" alt="公众号"></a>
   <a href="#公众号"><img src="http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/badge/%E4%BA%A4%E6%B5%81-%E5%BE%AE%E4%BF%A1%E7%BE%A4-2BA245.svg" alt="交流"></a>

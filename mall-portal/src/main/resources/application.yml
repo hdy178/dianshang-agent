@@ -4,6 +4,8 @@ spring:
   config:
     import: optional:classpath:application-agent.yml
   profiles:
+    group:
+      local: agent-mock
     active: dev #默认为开发环境
   mvc:
     pathmatch:
