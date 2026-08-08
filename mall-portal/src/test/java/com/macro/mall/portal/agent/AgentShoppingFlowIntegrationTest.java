@@ -46,6 +46,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
         properties = {
                 "spring.profiles.active=local,agent-mock",
                 "spring.ai.model.chat=none",
+                "spring.datasource.url=jdbc:h2:mem:mall_agent_shopping_flow;"
+                        + "MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
                 "mall.agent.mock-enabled=true"
         })
 @ExtendWith(OutputCaptureExtension.class)
