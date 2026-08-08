@@ -40,6 +40,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -215,6 +217,74 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void turnTimeoutInterruptsModelAndNeverLateCompletesOrFailsTwice() throws Exception {
+        CountDownLatch modelStarted = new CountDownLatch(1);
+        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
+            modelStarted.countDown();
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return text("late result");
+        });
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofMillis(20), Duration.ofSeconds(1)),
+                () -> NOW, new AgentResponseAssembler(json));
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+        assertThat(modelStarted.await(1, TimeUnit.SECONDS)).isTrue();
+        Thread.sleep(250);
+
+        assertThat(result).isNotNull();
+        assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TURN_TIMEOUT");
+        verify(messages, never()).completeAssistant(anyLong(), anyString(), anyString(), anyInt(),
+                anyInt(), anyLong(), anyLong());
+        verify(messages, times(1)).failAssistant(anyLong(), anyString(),
+                org.mockito.ArgumentMatchers.eq("TURN_TIMEOUT"), anyLong());
+        assertThat(persisted).filteredOn(event -> event.type() == AgentEventType.MESSAGE_FAILED)
+                .hasSize(1);
+    }
+
+    @Test
+    void toolTimeoutPreventsPrepareFromStartingAfterDelayedPureStage() throws Exception {
+        PendingActionService pendingActions = mock(PendingActionService.class);
+        CountDownLatch pureStageStarted = new CountDownLatch(1);
+        when(toolFactory.create(any())).thenAnswer(invocation -> {
+            AgentExecutionContext context = invocation.getArgument(0);
+            return new ToolCallback[] {callback("prepareAddToCart", arguments -> {
+                pureStageStarted.countDown();
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                requireSideEffectAllowed(context);
+                pendingActions.prepare(7L, 42L,
+                        new com.macro.mall.agent.domain.model.CommerceModels.CartActionPayload(
+                                10L, 101L, 2), "test-idempotency");
+                return "{\"pendingActionId\":77}";
+            })};
+        });
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("call-1", "function", "prepareAddToCart",
+                                "{\"productId\":10,\"skuId\":101,\"quantity\":2}")))
+                        .build()))));
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
+                () -> NOW, new AgentResponseAssembler(json));
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+        assertThat(pureStageStarted.await(1, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(result).isNotNull();
+        assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TOOL_TIMEOUT");
+        verify(pendingActions, org.mockito.Mockito.after(250).never())
+                .prepare(anyLong(), anyLong(), any(), anyString());
+    }
+
+    @Test
     void clientCancellationDoesNotAbandonAnAlreadyStartedReadOnlyTurn() throws Exception {
         CountDownLatch modelStarted = new CountDownLatch(1);
         CountDownLatch allowModelToFinish = new CountDownLatch(1);
@@ -232,6 +302,44 @@ class AgentOrchestratorTest {
         verify(messages, org.mockito.Mockito.timeout(1000)).completeAssistant(anyLong(),
                 org.mockito.ArgumentMatchers.eq("done after disconnect"), anyString(),
                 anyInt(), anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    void repeatedSubscribersObserveOneServerOwnedExecution() {
+        when(chatModel.call(any(Prompt.class))).thenReturn(text("done"));
+        Flux<AgentEvent> stream = orchestrator.stream(command());
+
+        List<AgentEvent> first = stream.collectList().block();
+        List<AgentEvent> replayed = stream.collectList().block();
+
+        assertThat(replayed).isEqualTo(first);
+        verify(chatModel, times(1)).call(any(Prompt.class));
+        verify(messages, times(2)).append(any());
+        verify(messages, times(1)).completeAssistant(anyLong(), anyString(), anyString(), anyInt(),
+                anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    void completedEventUsageMatchesPersistedAssistantTokens() {
+        ChatResponse response = new ChatResponse(
+                List.of(new Generation(new AssistantMessage("done"))),
+                ChatResponseMetadata.builder().usage(new DefaultUsage(12, 8, 20)).build());
+        when(chatModel.call(any(Prompt.class))).thenReturn(response);
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+
+        AgentEvent completed = result.stream()
+                .filter(event -> event.type() == AgentEventType.MESSAGE_COMPLETED)
+                .findFirst()
+                .orElseThrow();
+        assertThat(completed.data().get("usage")).isEqualTo(Map.of(
+                "inputCount", 12,
+                "outputCount", 8,
+                "totalCount", 20));
+        verify(messages).completeAssistant(anyLong(), org.mockito.ArgumentMatchers.eq("done"),
+                anyString(), org.mockito.ArgumentMatchers.eq(12),
+                org.mockito.ArgumentMatchers.eq(8), anyLong(), anyLong());
+        assertThat(persisted).contains(completed);
     }
 
     @Test
@@ -344,5 +452,15 @@ class AgentOrchestratorTest {
                 return implementation.apply(toolInput);
             }
         };
+    }
+
+    private static void requireSideEffectAllowed(AgentExecutionContext context) {
+        try {
+            context.getClass().getMethod("requireSideEffectAllowed").invoke(context);
+        } catch (NoSuchMethodException absentBeforeGuardWasIntroduced) {
+            // The RED implementation has no server-owned side-effect gate.
+        } catch (ReflectiveOperationException blocked) {
+            throw new IllegalStateException("side effect was blocked", blocked);
+        }
     }
 }

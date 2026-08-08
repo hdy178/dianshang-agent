@@ -149,6 +149,27 @@ class JdbcAgentRepositoryTest {
     }
 
     @Test
+    void messageHistoryReturnsLatestFortyInChronologicalOrder() {
+        Conversation conversation = conversations.save(Conversation.start(42L, "history", NOW));
+        List<Long> ids = new java.util.ArrayList<>();
+        for (int index = 0; index < 45; index++) {
+            AgentMessage saved = messages.append(AgentMessage.user(conversation.id(),
+                    "message-" + index, NOW.plusMillis(index)));
+            ids.add(saved.id());
+        }
+
+        List<AgentMessage> history = messages.findConversationHistory(conversation.id(), 40);
+
+        assertThat(history).hasSize(40);
+        assertThat(history).extracting(AgentMessage::id)
+                .containsExactlyElementsOf(ids.subList(5, 45));
+        assertThat(history).extracting(AgentMessage::content)
+                .containsExactlyElementsOf(java.util.stream.IntStream.range(5, 45)
+                        .mapToObj(index -> "message-" + index)
+                        .toList());
+    }
+
+    @Test
     void eventReplayIsPersistedOrderedFilteredAndOwnerScoped() {
         Conversation conversation = conversations.save(Conversation.start(42L, "事件", NOW));
         AgentMessage message = messages.append(AgentMessage.assistantPending(
@@ -163,6 +184,30 @@ class JdbcAgentRepositoryTest {
                 .extracting(AgentEvent::sequence)
                 .containsExactly(2L);
         assertThat(events.replayOwned(conversation.id(), message.id(), 99L, 0L)).isEmpty();
+    }
+
+    @Test
+    void completedEventReplayRetainsNestedUsageCounts() {
+        Conversation conversation = conversations.save(Conversation.start(42L, "usage", NOW));
+        AgentMessage message = messages.append(AgentMessage.assistantPending(
+                conversation.id(), "prompt-v1", "qwen-plus", NOW));
+        AgentEvent completed = new AgentEvent(conversation.id(), message.id(), 1L,
+                AgentEventType.MESSAGE_COMPLETED, "trace-usage", Map.of(
+                "status", "COMPLETED",
+                "latencyMs", 120L,
+                "usage", Map.of("inputCount", 12, "outputCount", 8, "totalCount", 20)),
+                null, NOW.plusMillis(120));
+        events.append(completed);
+
+        AgentEvent replayed = events.replayOwned(
+                conversation.id(), message.id(), 42L, 0L).get(0);
+
+        assertThat(replayed.data()).containsEntry("status", "COMPLETED")
+                .containsEntry("latencyMs", 120);
+        assertThat(replayed.data().get("usage")).isEqualTo(Map.of(
+                "inputCount", 12,
+                "outputCount", 8,
+                "totalCount", 20));
     }
 
     @Test
