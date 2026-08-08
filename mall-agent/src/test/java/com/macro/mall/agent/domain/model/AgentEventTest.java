@@ -3,6 +3,7 @@ package com.macro.mall.agent.domain.model;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.macro.mall.agent.application.AgentEvents;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,6 +11,16 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class AgentEventTest {
+
+    @Test
+    void eventTimeMatchesTimestampSixPersistencePrecisionForExactReplay() {
+        Instant nanos = Instant.parse("2026-08-09T00:00:00.123456789Z");
+
+        AgentEvent event = AgentEvents.started(7L, 9L, 1L, "trace-1", nanos);
+
+        assertThat(event.occurredAt())
+                .isEqualTo(Instant.parse("2026-08-09T00:00:00.123456Z"));
+    }
 
     @Test
     void preservesACompleteWellTypedSsePayload() {
