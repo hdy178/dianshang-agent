@@ -27,6 +27,7 @@ import com.macro.mall.agent.domain.port.ConversationRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -70,7 +71,7 @@ class AgentOrchestratorTest {
     private final AgentToolCallRepository toolCalls = mock(AgentToolCallRepository.class);
     private final AgentEventRepository events = mock(AgentEventRepository.class);
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
-    private final List<AgentEvent> persisted = new ArrayList<>();
+    private final List<AgentEvent> persisted = Collections.synchronizedList(new ArrayList<>());
     private AgentOrchestrator orchestrator;
     private AgentExecutionPool executionPool;
 
@@ -469,6 +470,63 @@ class AgentOrchestratorTest {
         verify(messages, times(2)).append(any());
         verify(messages, times(1)).completeAssistant(anyLong(), anyString(), anyString(), anyInt(),
                 anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    void oneTurnWorkerAndOneDependencyWorkerCompleteImmediateModelWithoutSelfStarvation() {
+        AgentExecutionPool isolatedPool = new AgentExecutionPool(1, 0, 1, 0);
+        AgentOrchestrator isolated = new AgentOrchestrator(chatModel, toolFactory, conversations,
+                messages, toolCalls, events, properties(Duration.ofSeconds(5),
+                Duration.ofSeconds(1)), () -> NOW, new AgentResponseAssembler(json), isolatedPool);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(text("done")));
+
+        long started = System.nanoTime();
+        try {
+            List<AgentEvent> result = isolated.stream(command()).collectList()
+                    .block(Duration.ofSeconds(2));
+
+            assertThat(result).isNotNull();
+            assertThat(result.get(result.size() - 1).type())
+                    .isEqualTo(AgentEventType.MESSAGE_COMPLETED);
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(
+                    Duration.ofSeconds(2));
+        } finally {
+            isolatedPool.close();
+        }
+    }
+
+    @Test
+    void saturatedTurnCoordinatorFailsSecondTurnWithStableBusyError() throws Exception {
+        CountDownLatch modelStarted = new CountDownLatch(1);
+        CountDownLatch releaseModel = new CountDownLatch(1);
+        AtomicLong calls = new AtomicLong();
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1L) {
+                modelStarted.countDown();
+                releaseModel.await();
+            }
+            return response(text("done"));
+        });
+        AgentExecutionPool isolatedPool = new AgentExecutionPool(2, 0, 1, 0);
+        AgentOrchestrator isolated = new AgentOrchestrator(chatModel, toolFactory, conversations,
+                messages, toolCalls, events, properties(Duration.ofSeconds(5),
+                Duration.ofSeconds(1)), () -> NOW, new AgentResponseAssembler(json), isolatedPool);
+        Disposable first = isolated.stream(command()).subscribe();
+        assertThat(modelStarted.await(1, TimeUnit.SECONDS)).isTrue();
+
+        try {
+            StepVerifier.create(isolated.stream(command()))
+                    .expectErrorSatisfies(failure -> {
+                        assertThat(failure).isInstanceOf(AgentApplicationException.class);
+                        assertThat(((AgentApplicationException) failure).code())
+                                .isEqualTo("AGENT_BUSY");
+                    })
+                    .verify(Duration.ofSeconds(1));
+        } finally {
+            releaseModel.countDown();
+            first.dispose();
+            isolatedPool.close();
+        }
     }
 
     @Test
