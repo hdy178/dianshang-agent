@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +47,23 @@ class AgentResponseAssemblerTest {
                 .isEqualTo("Compared 2 products across 3 dimensions");
         assertThat(liveComparison.toString()).doesNotContain(
                 "memberId", "alice@example.com", "prompt", "private", "reasoning");
+    }
+
+    @Test
+    void comparisonNormalizesNumericEpochSecondsProducedBySpringToolSerialization() {
+        String result = """
+                {"products":[{"productId":10,"name":"Alpha",
+                  "skus":[{"skuId":101,"price":999.50,"stock":3}],
+                  "attributes":{"memory":"32G"}}],
+                 "dimensions":["price","memory"],"missingProductIds":[],
+                 "observedAt":1.786229801160595E9}
+                """;
+
+        Map<String, Object> live = assembler.artifactData("compareProducts", result);
+
+        assertThat(live).containsEntry("artifactType", "comparison");
+        assertThat(json.valueToTree(live.get("comparison")).path("observedAt").asText())
+                .isEqualTo(Instant.ofEpochSecond(1_786_229_801L, 160_595_000L).toString());
     }
 
     static String comparisonResult() {
