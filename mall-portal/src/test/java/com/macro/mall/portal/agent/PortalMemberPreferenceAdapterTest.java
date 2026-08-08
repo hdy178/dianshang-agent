@@ -120,6 +120,15 @@ class PortalMemberPreferenceAdapterTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_user_memory", Long.class)).isZero();
     }
 
+    @Test
+    void storageRejectsFractionalIdsInsteadOfTruncatingThem() {
+        insert(7L, "brandIds", "[1.5]", null, null);
+
+        assertThatThrownBy(() -> adapter.findAuthorizedPreferences(7L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("PREFERENCE_DATA_INVALID");
+    }
+
     private void insert(long member, String key, String json, String expires, String deleted) {
         jdbc.update("INSERT INTO ai_user_memory(member_id,preference_key,value_json,"
                         + "consent_version,expires_at,deleted_at,created_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)",

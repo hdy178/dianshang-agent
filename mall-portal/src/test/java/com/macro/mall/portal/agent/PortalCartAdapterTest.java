@@ -28,6 +28,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.dao.DataIntegrityViolationException;
+import java.sql.SQLException;
 
 class PortalCartAdapterTest {
 
@@ -133,6 +135,27 @@ class PortalCartAdapterTest {
             executor.shutdownNow();
         }
         verify(carts, times(1)).add(any());
+    }
+
+    @Test
+    void duplicateSignatureFromCartServiceIsNotMisclassifiedAsReceiptReplay() {
+        authenticate(42L);
+        when(carts.add(any())).thenThrow(duplicateFailure("23505", 0))
+                .thenThrow(duplicateFailure("23000", 1062));
+
+        assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 1, "cart-h2-duplicate")))
+                .isInstanceOf(AgentApplicationException.class)
+                .hasMessage("CART_ADD_FAILED");
+        assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 1, "cart-mysql-duplicate")))
+                .isInstanceOf(AgentApplicationException.class)
+                .hasMessage("CART_ADD_FAILED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_cart_execution", Long.class))
+                .isZero();
+    }
+
+    private static DataIntegrityViolationException duplicateFailure(String state, int code) {
+        return new DataIntegrityViolationException("legacy cart constraint",
+                new SQLException("duplicate", state, code));
     }
 
     private void authenticate(long memberId) {

@@ -94,4 +94,13 @@ class RedisPreferenceCacheAdapterTest {
         assertThatThrownBy(() -> adapter.put(42L, preferences, Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void cacheRejectsFractionalIdsInsteadOfTruncatingThem() {
+        when(values.get("agent:preference:42")).thenReturn("{\"brandIds\":[1.5],"
+                + "\"categoryIds\":[],\"typicalBudget\":null,\"attributes\":{}}");
+
+        assertThat(adapter.get(42L)).isEmpty();
+        assertThat(meters.counter("agent.preference.cache.errors").count()).isEqualTo(1);
+    }
 }
