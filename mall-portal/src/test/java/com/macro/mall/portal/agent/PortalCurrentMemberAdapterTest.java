@@ -60,7 +60,9 @@ class PortalCurrentMemberAdapterTest {
         assertThatThrownBy(() -> new PortalCurrentMemberAdapter(members).requireMemberId())
                 .isInstanceOf(InsufficientAuthenticationException.class)
                 .hasMessage(AUTHENTICATION_REQUIRED)
-                .hasMessageNotContaining("token", "memberId", "42");
+                .hasMessageNotContaining("token")
+                .hasMessageNotContaining("memberId")
+                .hasMessageNotContaining("42");
     }
 
     private static UmsMember member(Long id) {

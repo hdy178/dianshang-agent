@@ -22,6 +22,9 @@ import com.macro.mall.agent.domain.port.ProductCatalogPort;
 import com.macro.mall.agent.domain.port.PromotionPort;
 import com.macro.mall.common.exception.ApiException;
 import com.macro.mall.portal.MallPortalApplication;
+import com.macro.mall.portal.repository.MemberBrandAttentionRepository;
+import com.macro.mall.portal.repository.MemberProductCollectionRepository;
+import com.macro.mall.portal.repository.MemberReadHistoryRepository;
 import com.macro.mall.portal.service.UmsMemberService;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -49,6 +52,11 @@ import org.springframework.web.bind.annotation.RestController;
         properties = {
                 "spring.profiles.active=test,agent-mock",
                 "spring.ai.model.chat=none",
+                "spring.ai.model.embedding=none",
+                "spring.ai.model.image=none",
+                "spring.ai.model.audio.speech=none",
+                "spring.ai.model.audio.transcription=none",
+                "spring.ai.model.moderation=none",
                 "mall.agent.mock-enabled=true",
                 "spring.datasource.url=" + AgentPortalHostSmokeTest.DATABASE_URL,
                 "spring.datasource.username=sa",
@@ -56,6 +64,9 @@ import org.springframework.web.bind.annotation.RestController;
                 "spring.rabbitmq.listener.simple.auto-startup=false",
                 "spring.rabbitmq.listener.direct.auto-startup=false",
                 "spring.data.mongodb.repositories.type=none",
+                "spring.autoconfigure.exclude="
+                        + "org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration,"
+                        + "org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration",
                 "spring.task.scheduling.enabled=false"
         })
 @ContextConfiguration(initializers = AgentPortalHostSmokeTest.LegacySchemaInitializer.class)
@@ -80,6 +91,15 @@ class AgentPortalHostSmokeTest {
 
     @MockitoBean
     private UmsMemberService members;
+
+    @MockitoBean
+    private MemberBrandAttentionRepository memberBrandAttention;
+
+    @MockitoBean
+    private MemberProductCollectionRepository memberProductCollection;
+
+    @MockitoBean
+    private MemberReadHistoryRepository memberReadHistory;
 
     @MockitoBean
     private ProductCatalogPort productCatalog;

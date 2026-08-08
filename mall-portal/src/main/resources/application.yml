@@ -1,6 +1,8 @@
 spring:
   application:
     name: mall-portal
+  config:
+    import: optional:classpath:application-agent.yml
   profiles:
     active: dev #默认为开发环境
   mvc:
