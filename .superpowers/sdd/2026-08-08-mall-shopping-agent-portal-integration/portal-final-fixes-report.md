@@ -17,4 +17,16 @@
 
 ## Full verification
 
-Pending.
+- TDD commits: `b6c1dfd` records the fresh RED reproduction; `e5649ea` contains the minimal GREEN test isolation and documentation.
+- Full command: `mvn -DskipTests=false -pl mall-portal -am test` with `JAVA_HOME=E:\\java` and the opt-in variable absent. Reactor build succeeded.
+- Full per-module Surefire totals:
+  - `mall-common`: tests `0`, failures `0`, errors `0`, skipped `0`.
+  - `mall-mbg`: tests `0`, failures `0`, errors `0`, skipped `0`.
+  - `mall-security`: tests `0`, failures `0`, errors `0`, skipped `0`.
+  - `mall-agent`: tests `129`, failures `0`, errors `0`, skipped `0`.
+  - `mall-portal`: tests `68`, failures `0`, errors `0`, skipped `1`; the sole skip is the intentionally gated `PortalProductDaoTests`.
+- Independently selected Portal Agent suite: tests `66`, failures `0`, errors `0`, skipped `0`; build succeeded.
+- Independent `mall-agent` suite: tests `129`, failures `0`, errors `0`, skipped `0`; build succeeded.
+- `git diff --check b558ddf..HEAD`: exit `0`.
+- Added-diff high-confidence key/private-key hits: `0`; added secret-assignment hits: `0`; full tracked high-confidence key/private-key hits: `0`.
+- No production Agent code changed in this fix.
