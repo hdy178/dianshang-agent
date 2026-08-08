@@ -1,0 +1,59 @@
+{
+  "scenario": "预算7000，32G内存，适合Java开发和出差",
+  "inputContains": ["预算7000", "32G内存", "Java开发", "出差"],
+  "availableTools": [
+    "searchProducts",
+    "getProductDetails",
+    "compareProducts",
+    "calculateBestPromotion",
+    "getMemberPreferences",
+    "prepareAddToCart"
+  ],
+  "turns": [
+    {
+      "tool": "searchProducts",
+      "arguments": {
+        "keyword": "笔记本",
+        "minPrice": 5000,
+        "maxPrice": 7000,
+        "sort": "RELEVANCE",
+        "page": 0,
+        "pageSize": 20
+      }
+    },
+    {
+      "tool": "getProductDetails",
+      "arguments": {
+        "productIds": [1001, 1002, 1003]
+      }
+    },
+    {
+      "tool": "calculateBestPromotion",
+      "arguments": {
+        "productId": 1001,
+        "skuId": 10011,
+        "quantity": 1
+      }
+    },
+    {
+      "tool": "compareProducts",
+      "arguments": {
+        "productIds": [1001, 1002, 1003],
+        "dimensions": ["内存", "存储", "price", "stock"]
+      }
+    },
+    {
+      "tool": "prepareAddToCart",
+      "arguments": {
+        "productId": 1001,
+        "skuId": 10011,
+        "quantity": 1
+      }
+    },
+    {
+      "assistant": {
+        "content": "已完成商品检索、优惠核算和对比，ThinkBook 14+ 2026 符合预算与32G内存要求，请确认后加入购物车。"
+      }
+    }
+  ]
+}
