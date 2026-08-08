@@ -5,7 +5,8 @@
 本地模式使用 H2 和确定性 ChatModel，无需 Docker、外部中间件或通义千问 API Key。Maven 的 `local` profile 仅为本地可运行包提供 H2；默认构建仍将 H2 保持为 test scope。
 
 ```shell
-mvn -Plocal -DskipTests -pl mall-portal -am spring-boot:run -Dspring-boot.run.profiles=local
+mvn -Plocal -DskipTests -Ddocker.skip=true -pl mall-portal -am install
+mvn -Plocal -DskipTests -f mall-portal/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
 Spring Boot 的 `local` profile group 会自动激活 `agent-mock`，无需额外拼接 profile。
