@@ -235,7 +235,7 @@ git commit -m "feat(portal): adapt catalog and promotions"
 - Create: `mall-portal/src/main/java/com/macro/mall/portal/agent/PortalMemberPreferenceAdapter.java`
 - Create: `mall-portal/src/main/java/com/macro/mall/portal/agent/RedisPreferenceCacheAdapter.java`
 - Create: `mall-portal/src/main/java/com/macro/mall/portal/agent/PortalCartAdapter.java`
-- Create: `mall-agent/src/main/resources/db/migration/V2__create_cart_execution_receipts.sql`
+- Create: `mall-agent/src/main/resources/db/agent/V2__create_cart_execution_receipts.sql`
 - Test: `mall-portal/src/test/java/com/macro/mall/portal/agent/PortalCartAdapterTest.java`
 - Test: `mall-portal/src/test/java/com/macro/mall/portal/agent/PortalMemberPreferenceAdapterTest.java`
 
@@ -301,18 +301,26 @@ CREATE TABLE ai_cart_execution (
 @Transactional
 @Override
 public CartMutationResult add(long memberId, CartActionPayload payload, String idempotencyKey) {
-    Optional<CartExecutionReceipt> existing = receipts.find(memberId, idempotencyKey);
-    if (existing.isPresent()) return existing.get().toReplayResult();
+    String payloadHash = PayloadHasher.sha256(payload);
+    ReceiptClaim claim = receipts.reserveOrLock(memberId, idempotencyKey, payloadHash);
+    claim.requirePayloadHash(payloadHash);
+    if (!claim.owner()) {
+        return receipts.awaitCompleted(claim.receiptId()).toReplayResult();
+    }
 
     OmsCartItem item = mapper.toCartItem(memberId, payload);
     int affected = cartItems.add(item);
     if (affected != 1) throw AgentApplicationException.upstream("CART_ADD_FAILED");
-    receipts.insert(memberId, idempotencyKey, PayloadHasher.sha256(payload), item.getId());
+    receipts.complete(claim.receiptId(), item.getId());
     return new CartMutationResult(item.getId(), payload.quantity(), false);
 }
 ```
 
-If a concurrent insert loses the unique-key race, load the existing receipt and return its replay result; do not call `cartItems.add` a second time.
+`reserveOrLock` must atomically insert the receipt for `(memberId, idempotencyKey,
+payloadHash)` before any cart mutation. The unique key serializes contenders: the winner owns the
+receipt and may call `cartItems.add`; a loser locks/reads that same receipt, rejects a mismatched
+payload hash, and waits for its `cart_item_id` to be completed before returning a replay result.
+Never call `cartItems.add` before receipt reservation, and never let a losing contender call it.
 
 - [ ] **Step 6: Implement consent-scoped preference storage**
 
@@ -363,7 +371,7 @@ Expected: PASS; cart service is called once for repeated and concurrent idempote
 - [ ] **Step 8: Commit**
 
 ```bash
-git add mall-agent/src/main/resources/db/migration mall-portal/src/main/java/com/macro/mall/portal/agent mall-portal/src/test
+git add mall-agent/src/main/resources/db/agent mall-portal/src/main/java/com/macro/mall/portal/agent mall-portal/src/test
 git commit -m "feat(portal): secure cart and preference adapters"
 ```
 

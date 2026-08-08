@@ -66,3 +66,61 @@
 
 - `mall-portal` dependency/adapter/host smoke work remains for the next plan.
 - Rate limiting, 20-second model timeout policy, resilience, metrics, and retention remain for the quality plan.
+
+## Review round 2
+
+### TDD checkpoints
+
+- RED `e51b92a`: required an injectable one-worker turn pool alongside a one-worker
+  dependency pool, reproducing the missing scheduler-isolation contract.
+- GREEN `1e4a64c`: introduced physically separate bounded turn/dependency executors,
+  removed nested `boundedElastic` scheduling and the outer `.block()`, and mapped turn-pool
+  rejection to the stable `AGENT_BUSY` application error.
+- RED `f81f95e`: demonstrated that live artifact events, the event sanitizer, SSE DTOs, and
+  stored conversation detail exposed different comparison schemas with no value matrix.
+- GREEN `bd6942c`: added one versioned `ComparisonProjection` reused by the assembler,
+  `AgentEvent`, `AgentSseMapper`, structured persistence, and detail restoration.
+- Test hardening `ca3a216`: verifies eight concurrent immediate turns complete without
+  coordinator/dependency deadlock and strengthens identity-dimension filtering coverage.
+
+### Scheduler isolation
+
+- The turn coordinator and blocking model/tool dependency calls use separate bounded daemon
+  executors (`8` workers and queue capacity `32` for each by default, both `AbortPolicy`).
+- A turn is submitted once to its coordinator scheduler; the turn timeout wraps that same task
+  without an outer worker waiting on an inner worker.
+- Deadline cancellation still cancels the active dependency with the bounded join budget.
+  Client cancellation still leaves server-owned execution running, and the replay sink remains
+  single-execution and replay-capable.
+- One-turn/one-dependency worker, concurrent-turn, saturation, timeout, ignored-interrupt,
+  live-delta, tool timing, cancellation, and replay tests all pass and close their test pools.
+
+### Unified comparison projection
+
+- `schemaVersion: v1` comparison data contains safe product summaries, requested safe
+  dimensions, `rows[].values[]`, missing product IDs, observation time, and summary.
+- Product price is the minimum non-negative SKU price; availability is derived from summed SKU
+  stock. Rows expose price, stock, availability/name, or only requested allowlisted attributes.
+- Projection construction bounds every collection and string, accepts scalar row values only,
+  rejects sensitive dimensions/values, and never copies arbitrary tool maps.
+- Live SSE comparison JSON and the persisted/restored detail comparison are asserted deeply
+  equivalent from a real tool loop; prompt, member identity, email, reasoning, and unrelated
+  product detail fields are absent.
+
+### Portal plan synchronization
+
+- Updated the future receipt migration path to
+  `mall-agent/src/main/resources/db/agent/V2__create_cart_execution_receipts.sql` everywhere.
+- Updated the future adapter algorithm to atomically reserve/lock the receipt by member,
+  idempotency key, and payload hash before cart mutation. Only the reservation owner may add;
+  contenders validate the same hash and wait/read the completed receipt.
+- No `mall-portal` production code or migration was implemented in this backend batch.
+
+### Round 2 verification
+
+- Focused scheduler/orchestrator/assembler/event/SSE/detail run: `51` tests, `0` failures,
+  `0` errors, `0` skipped.
+- Full required run: `JAVA_HOME=E:\java mvn -DskipTests=false -pl mall-agent test` -> `127`
+  tests, `0` failures, `0` errors, `0` skipped.
+- `git diff --check` and production scans for real credentials, chain-of-thought/reasoning
+  traces, old migration locations, and the removed nested public scheduler pattern passed.
