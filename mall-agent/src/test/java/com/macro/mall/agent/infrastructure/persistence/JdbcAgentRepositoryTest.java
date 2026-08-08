@@ -198,7 +198,10 @@ class JdbcAgentRepositoryTest {
                                [13],{"productId":14}],
                  "skuIds":[21,"api_key=key-value","authorization: Bearer auth-token",22,0],
                  "dimensions":["price","battery","secret=secret-value","prompt=hidden-prompt",
-                               "reasoning=private-reasoning","%s",["Bearer nested-token"],
+                               "reasoning=private-reasoning","api key private-key",
+                               "authorization credentials","secret material","prompt hidden",
+                               "reasoning trace","chain-of-thought private","%s",
+                               ["Bearer nested-token"],
                                {"dimensions":["alice@example.com"]}]}
                 """.formatted(overlongDimension), NOW);
 
@@ -210,7 +213,8 @@ class JdbcAgentRepositoryTest {
         String persisted = arguments.toString();
         assertThat(persisted).doesNotContain("alice@example.com", "Bearer", "leaked-token",
                 "api_key", "key-value", "authorization", "auth-token", "secret-value",
-                "hidden-prompt", "private-reasoning", overlongDimension);
+                "hidden-prompt", "private-reasoning", "private-key", "credentials", "material",
+                "trace", "chain-of-thought", overlongDimension);
     }
 
     @Test
