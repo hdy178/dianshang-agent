@@ -23,7 +23,8 @@ final class JdbcJsonCodec {
     private static final Pattern BEARER = Pattern.compile("(?i)\\bbearer\\s+\\S+");
     private static final Pattern SENSITIVE_MARKER = Pattern.compile(
             "(?i)\\b(api[ _-]*key|authorization|client[ _-]*secret|secret|password|"
-                    + "access[ _-]*token|token|prompt|reasoning|chain[ _-]*of[ _-]*thought)"
+                    + "access[ _-]*token|token|prompt|reasoning|chain[ _-]*of[ _-]*thought|"
+                    + "c[. _-]*o[. _-]*t)"
                     + "\\b");
     private static final AuditField POSITIVE_ID = AuditField.integer(1L, Long.MAX_VALUE);
     private static final AuditField NON_NEGATIVE_INTEGER =
