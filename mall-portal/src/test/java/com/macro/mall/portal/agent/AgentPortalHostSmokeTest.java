@@ -18,8 +18,6 @@ import com.macro.mall.agent.domain.port.CurrentMemberPort;
 import com.macro.mall.agent.domain.port.MemberPreferencePort;
 import com.macro.mall.agent.domain.port.PendingActionRepository;
 import com.macro.mall.agent.domain.port.PreferenceCachePort;
-import com.macro.mall.agent.domain.port.ProductCatalogPort;
-import com.macro.mall.agent.domain.port.PromotionPort;
 import com.macro.mall.common.exception.ApiException;
 import com.macro.mall.portal.MallPortalApplication;
 import com.macro.mall.portal.repository.MemberBrandAttentionRepository;
@@ -102,12 +100,6 @@ class AgentPortalHostSmokeTest {
     private MemberReadHistoryRepository memberReadHistory;
 
     @MockitoBean
-    private ProductCatalogPort productCatalog;
-
-    @MockitoBean
-    private PromotionPort promotions;
-
-    @MockitoBean
     private MemberPreferencePort memberPreferences;
 
     @MockitoBean
@@ -134,6 +126,10 @@ class AgentPortalHostSmokeTest {
         assertThat(identityPorts).hasSize(1);
         assertThat(identityPorts.values().iterator().next())
                 .isInstanceOf(PortalCurrentMemberAdapter.class);
+        assertThat(context.getBean(com.macro.mall.agent.domain.port.ProductCatalogPort.class))
+                .isInstanceOf(PortalProductCatalogAdapter.class);
+        assertThat(context.getBean(com.macro.mall.agent.domain.port.PromotionPort.class))
+                .isInstanceOf(PortalPromotionAdapter.class);
     }
 
     @Test
