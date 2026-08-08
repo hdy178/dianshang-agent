@@ -260,11 +260,12 @@ class AgentOrchestratorTest {
     @Test
     void turnDeadlineDoesNotWaitForeverForModelThatIgnoresInterrupt() throws Exception {
         CountDownLatch modelStarted = new CountDownLatch(1);
+        CountDownLatch modelInterrupted = new CountDownLatch(1);
         CountDownLatch releaseModel = new CountDownLatch(1);
         CountDownLatch modelExited = new CountDownLatch(1);
         when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
             modelStarted.countDown();
-            awaitIgnoringInterrupt(releaseModel);
+            awaitIgnoringInterrupt(releaseModel, modelInterrupted);
             modelExited.countDown();
             return text("late ignored-interrupt result");
         });
@@ -282,6 +283,7 @@ class AgentOrchestratorTest {
 
             assertThat(result).isNotNull();
             assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TURN_TIMEOUT");
+            assertThat(modelInterrupted.await(1, TimeUnit.SECONDS)).isTrue();
             releaseModel.countDown();
             assertThat(modelExited.await(1, TimeUnit.SECONDS)).isTrue();
             Thread.sleep(100);
@@ -643,11 +645,19 @@ class AgentOrchestratorTest {
     }
 
     private static void awaitIgnoringInterrupt(CountDownLatch release) {
+        awaitIgnoringInterrupt(release, null);
+    }
+
+    private static void awaitIgnoringInterrupt(CountDownLatch release,
+                                               CountDownLatch interrupted) {
         while (release.getCount() > 0) {
             try {
                 release.await();
             } catch (InterruptedException ignored) {
                 // Deliberately simulate a dependency that does not cooperate with cancellation.
+                if (interrupted != null) {
+                    interrupted.countDown();
+                }
             }
         }
     }
