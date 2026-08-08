@@ -1,10 +1,10 @@
 package com.macro.mall.portal.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -35,8 +35,10 @@ class StrictShoppingFixtureChatModelTest {
 
         assertThat(publisher.blockFirst()).isNotNull();
         assertThat(model.callCount()).isEqualTo(1);
-        assertThatThrownBy(publisher::blockFirst)
-                .isInstanceOf(AssertionError.class)
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        publisher.subscribe(ignored -> { }, failure::set);
+
+        assertThat(failure.get()).isInstanceOf(AssertionError.class)
                 .hasMessageContaining("tool-result progression differs");
         assertThat(model.callCount()).isEqualTo(2);
     }

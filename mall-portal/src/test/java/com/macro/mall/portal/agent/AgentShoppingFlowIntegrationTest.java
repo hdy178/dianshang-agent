@@ -1,7 +1,6 @@
 package com.macro.mall.portal.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -89,9 +89,11 @@ class AgentShoppingFlowIntegrationTest {
         StrictShoppingFixtureChatModel isolated = StrictShoppingFixtureChatModel.fromClasspath(
                 json, "agent/qwen-shopping-flow.json");
 
-        assertThatThrownBy(() -> isolated.stream(
-                new Prompt(new UserMessage("给我一个通用答案"))))
-                .isInstanceOf(AssertionError.class)
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        isolated.stream(new Prompt(new UserMessage("给我一个通用答案")))
+                .subscribe(ignored -> { }, failure::set);
+
+        assertThat(failure.get()).isInstanceOf(AssertionError.class)
                 .hasMessageContaining("required input fragment");
         assertThat(isolated.callCount()).isEqualTo(1);
     }

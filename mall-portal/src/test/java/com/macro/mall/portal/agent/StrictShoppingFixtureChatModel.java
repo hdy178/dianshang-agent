@@ -85,33 +85,35 @@ final class StrictShoppingFixtureChatModel implements ChatModel {
 
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
-        int turn = calls.getAndIncrement();
-        JsonNode turns = fixture.path("turns");
-        if (turn >= turns.size()) {
-            throw new AssertionError("unexpected extra model call " + (turn + 1));
-        }
-        assertRequiredInput(prompt);
-        assertAvailableTools(prompt);
-        assertToolProgression(prompt, turn);
-
-        JsonNode expected = turns.get(turn);
-        if (expected.has("tool")) {
-            String name = expected.path("tool").asText();
-            String arguments;
-            try {
-                arguments = json.writeValueAsString(expected.path("arguments"));
-            } catch (IOException impossible) {
-                throw new AssertionError("fixture arguments cannot be encoded", impossible);
+        return Flux.defer(() -> {
+            int turn = calls.getAndIncrement();
+            JsonNode turns = fixture.path("turns");
+            if (turn >= turns.size()) {
+                throw new AssertionError("unexpected extra model call " + (turn + 1));
             }
-            AssistantMessage toolRequest = AssistantMessage.builder().content("")
-                    .toolCalls(List.of(new AssistantMessage.ToolCall(
-                            "fixture-call-" + (turn + 1), "function", name, arguments)))
-                    .build();
-            return Flux.just(new ChatResponse(List.of(new Generation(toolRequest))));
-        }
-        String content = expected.path("assistant").path("content").asText();
-        if (content.isBlank()) throw new AssertionError("final assistant content is missing");
-        return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage(content)))));
+            assertRequiredInput(prompt);
+            assertAvailableTools(prompt);
+            assertToolProgression(prompt, turn);
+
+            JsonNode expected = turns.get(turn);
+            if (expected.has("tool")) {
+                String name = expected.path("tool").asText();
+                String arguments;
+                try {
+                    arguments = json.writeValueAsString(expected.path("arguments"));
+                } catch (IOException impossible) {
+                    throw new AssertionError("fixture arguments cannot be encoded", impossible);
+                }
+                AssistantMessage toolRequest = AssistantMessage.builder().content("")
+                        .toolCalls(List.of(new AssistantMessage.ToolCall(
+                                "fixture-call-" + (turn + 1), "function", name, arguments)))
+                        .build();
+                return Flux.just(new ChatResponse(List.of(new Generation(toolRequest))));
+            }
+            String content = expected.path("assistant").path("content").asText();
+            if (content.isBlank()) throw new AssertionError("final assistant content is missing");
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage(content)))));
+        });
     }
 
     private void assertRequiredInput(Prompt prompt) {
