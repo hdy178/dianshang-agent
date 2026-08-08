@@ -6,6 +6,7 @@ import com.macro.mall.agent.domain.port.ConversationRepository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -64,6 +65,65 @@ class JdbcConversationRepository implements ConversationRepository {
                 .param("memberId", memberId)
                 .query(ROW_MAPPER)
                 .optional();
+    }
+
+    @Override
+    public List<Conversation> findOwnedPage(long memberId, int limit, long offset) {
+        if (limit < 1 || limit > 51 || offset < 0) {
+            throw new IllegalArgumentException("Invalid conversation page");
+        }
+        return jdbc.sql("""
+                        SELECT id, member_id, title, status, model_mode, last_active_at,
+                               created_at, updated_at, version
+                        FROM ai_conversation
+                        WHERE member_id = :memberId
+                        ORDER BY last_active_at DESC, id DESC
+                        LIMIT :limit OFFSET :offset
+                        """)
+                .param("memberId", memberId)
+                .param("limit", limit)
+                .param("offset", offset)
+                .query(ROW_MAPPER)
+                .list();
+    }
+
+    @Override
+    public boolean deleteOwnedCascade(long id, long memberId) {
+        String ownedMessageIds = """
+                SELECT m.id FROM ai_message m
+                JOIN ai_conversation c ON c.id = m.conversation_id
+                WHERE m.conversation_id = :conversationId AND c.member_id = :memberId
+                """;
+        jdbc.sql("DELETE FROM ai_feedback WHERE message_id IN (" + ownedMessageIds + ")")
+                .param("conversationId", id).param("memberId", memberId).update();
+        jdbc.sql("""
+                        DELETE FROM ai_agent_event
+                        WHERE conversation_id = :conversationId
+                          AND EXISTS (SELECT 1 FROM ai_conversation c
+                                      WHERE c.id = :conversationId
+                                        AND c.member_id = :memberId)
+                        """)
+                .param("conversationId", id).param("memberId", memberId).update();
+        jdbc.sql("DELETE FROM ai_tool_call WHERE message_id IN (" + ownedMessageIds + ")")
+                .param("conversationId", id).param("memberId", memberId).update();
+        jdbc.sql("""
+                        DELETE FROM ai_pending_action
+                        WHERE conversation_id = :conversationId AND member_id = :memberId
+                        """)
+                .param("conversationId", id).param("memberId", memberId).update();
+        jdbc.sql("""
+                        DELETE FROM ai_message
+                        WHERE conversation_id = :conversationId
+                          AND EXISTS (SELECT 1 FROM ai_conversation c
+                                      WHERE c.id = :conversationId
+                                        AND c.member_id = :memberId)
+                        """)
+                .param("conversationId", id).param("memberId", memberId).update();
+        return jdbc.sql("""
+                        DELETE FROM ai_conversation
+                        WHERE id = :conversationId AND member_id = :memberId
+                        """)
+                .param("conversationId", id).param("memberId", memberId).update() == 1;
     }
 
     private static Conversation map(ResultSet result, int rowNumber) throws SQLException {

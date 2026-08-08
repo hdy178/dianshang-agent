@@ -1,6 +1,7 @@
 package com.macro.mall.agent.infrastructure.persistence;
 
 import com.macro.mall.agent.config.AgentCoreConfiguration;
+import com.macro.mall.agent.application.AgentConversationService;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration;
@@ -21,7 +22,8 @@ import org.springframework.context.annotation.Import;
         OpenAiImageAutoConfiguration.class,
         OpenAiModerationAutoConfiguration.class
 })
-@Import(AgentCoreConfiguration.class)
+@Import({AgentCoreConfiguration.class, AgentConversationService.class,
+        AgentPersistenceTestClockConfiguration.class})
 @ComponentScan(basePackages = "com.macro.mall.agent.infrastructure.persistence")
 class AgentPersistenceTestApplication {
 }

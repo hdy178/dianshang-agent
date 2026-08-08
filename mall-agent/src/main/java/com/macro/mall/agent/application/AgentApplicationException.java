@@ -18,6 +18,10 @@ public final class AgentApplicationException extends RuntimeException {
         return new AgentApplicationException(code, HttpStatus.BAD_REQUEST);
     }
 
+    public static AgentApplicationException unauthorized(String code) {
+        return new AgentApplicationException(code, HttpStatus.UNAUTHORIZED);
+    }
+
     public static AgentApplicationException notFound(String code) {
         return new AgentApplicationException(code, HttpStatus.NOT_FOUND);
     }

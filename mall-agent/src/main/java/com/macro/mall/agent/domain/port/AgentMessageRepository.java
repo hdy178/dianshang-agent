@@ -14,4 +14,10 @@ public interface AgentMessageRepository {
     void failAssistant(long messageId, String content, String errorCode, long totalLatencyMs);
 
     List<AgentMessage> findConversationHistory(long conversationId, int limit);
+
+    List<AgentMessage> findOwnedConversation(long conversationId, long memberId);
+
+    boolean existsOwned(long messageId, long memberId);
+
+    boolean existsOwned(long conversationId, long messageId, long memberId);
 }

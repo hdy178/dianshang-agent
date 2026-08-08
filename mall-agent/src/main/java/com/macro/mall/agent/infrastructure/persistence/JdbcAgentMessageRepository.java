@@ -129,6 +129,54 @@ class JdbcAgentMessageRepository implements AgentMessageRepository {
                 .list();
     }
 
+    @Override
+    public List<AgentMessage> findOwnedConversation(long conversationId, long memberId) {
+        return jdbc.sql("""
+                        SELECT m.id, m.conversation_id, m.role, m.content_text,
+                               m.structured_content, m.prompt_version, m.model,
+                               m.input_tokens, m.output_tokens, m.first_token_ms,
+                               m.total_latency_ms, m.error_code, m.created_at
+                        FROM ai_message m
+                        JOIN ai_conversation c ON c.id = m.conversation_id
+                        WHERE m.conversation_id = :conversationId AND c.member_id = :memberId
+                        ORDER BY m.created_at, m.id
+                        """)
+                .param("conversationId", conversationId)
+                .param("memberId", memberId)
+                .query(ROW_MAPPER)
+                .list();
+    }
+
+    @Override
+    public boolean existsOwned(long messageId, long memberId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*)
+                        FROM ai_message m
+                        JOIN ai_conversation c ON c.id = m.conversation_id
+                        WHERE m.id = :messageId AND c.member_id = :memberId
+                        """)
+                .param("messageId", messageId)
+                .param("memberId", memberId)
+                .query(Long.class)
+                .single() == 1L;
+    }
+
+    @Override
+    public boolean existsOwned(long conversationId, long messageId, long memberId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*)
+                        FROM ai_message m
+                        JOIN ai_conversation c ON c.id = m.conversation_id
+                        WHERE m.id = :messageId AND m.conversation_id = :conversationId
+                          AND c.member_id = :memberId
+                        """)
+                .param("conversationId", conversationId)
+                .param("messageId", messageId)
+                .param("memberId", memberId)
+                .query(Long.class)
+                .single() == 1L;
+    }
+
     private static AgentMessage map(ResultSet result, int rowNumber) throws SQLException {
         return new AgentMessage(result.getLong("id"), result.getLong("conversation_id"),
                 MessageRole.valueOf(result.getString("role")), result.getString("content_text"),

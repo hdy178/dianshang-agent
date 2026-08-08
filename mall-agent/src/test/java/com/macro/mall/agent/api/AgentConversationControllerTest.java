@@ -14,22 +14,27 @@ import com.macro.mall.agent.application.AgentEvents;
 import com.macro.mall.agent.application.AgentOrchestrator;
 import com.macro.mall.agent.application.AgentTurnCommand;
 import com.macro.mall.agent.domain.model.AgentMessage;
+import com.macro.mall.agent.domain.model.AgentEvent;
+import com.macro.mall.agent.domain.model.AgentEventType;
 import com.macro.mall.agent.domain.model.Conversation;
 import com.macro.mall.agent.domain.model.ConversationStatus;
 import com.macro.mall.agent.domain.model.MessageRole;
 import com.macro.mall.agent.domain.port.CurrentMemberPort;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.reactive.WebFluxTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
 
 @WebFluxTest(controllers = AgentConversationController.class)
+@Import({AgentExceptionHandler.class, com.macro.mall.agent.api.sse.AgentSseMapper.class})
 class AgentConversationControllerTest {
 
     private static final Instant NOW = Instant.parse("2026-08-08T10:00:00Z");
@@ -156,6 +161,28 @@ class AgentConversationControllerTest {
                             .contains("id:1", "event:message.delta", "event:tool.started",
                                     "event:tool.completed", "event:message.completed");
                 });
+    }
+
+    @Test
+    void invalidArtifactAfterStreamCommitBecomesProtocolMessageFailed() {
+        when(conversations.requireOwned(7L, 42L)).thenReturn(conversation(7L, 42L, "会话"));
+        AgentEvent invalidArtifact = new AgentEvent(7L, 8L, 1L,
+                AgentEventType.ARTIFACT_UPDATED, "trace-1",
+                Map.of("artifactType", "raw-html", "text", "unsafe"), null,
+                NOW.plusMillis(1));
+        when(orchestrator.stream(new AgentTurnCommand(7L, 42L, "推荐开发本")))
+                .thenReturn(Flux.just(
+                        AgentEvents.started(7L, 8L, 0L, "trace-1", NOW), invalidArtifact));
+
+        client.post().uri("/agent/conversations/7/messages")
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .bodyValue("{\"content\":\"推荐开发本\"}")
+                .exchange().expectStatus().isOk()
+                .expectBody(String.class).value(body -> org.assertj.core.api.Assertions
+                        .assertThat(body).contains("event:message.started", "id:1",
+                                "event:message.failed", "\"errorCode\":\"INVALID_ARTIFACT_TYPE\"")
+                        .doesNotContain("raw-html", "unsafe"));
     }
 
     @Test

@@ -47,8 +47,14 @@ class AgentSseMapperTest {
     void rejectsArtifactTypesOutsideFrozenAllowlist() {
         AgentEvent event = new AgentEvent(7, 8, 1, AgentEventType.ARTIFACT_UPDATED, "trace",
                 Map.of("artifactType", "raw-html", "text", "unsafe"), null, NOW);
+        AgentEvent misplaced = new AgentEvent(7, 8, 2, AgentEventType.MESSAGE_STARTED, "trace",
+                Map.of("status", "STARTED", "artifactType", "raw-html"), null, NOW);
 
         assertThatThrownBy(() -> mapper.toServerSentEvent(event))
+                .isInstanceOf(AgentApplicationException.class)
+                .extracting(error -> ((AgentApplicationException) error).code())
+                .isEqualTo("INVALID_ARTIFACT_TYPE");
+        assertThatThrownBy(() -> mapper.toServerSentEvent(misplaced))
                 .isInstanceOf(AgentApplicationException.class)
                 .extracting(error -> ((AgentApplicationException) error).code())
                 .isEqualTo("INVALID_ARTIFACT_TYPE");
