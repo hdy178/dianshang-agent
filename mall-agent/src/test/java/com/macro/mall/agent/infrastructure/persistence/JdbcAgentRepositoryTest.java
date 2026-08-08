@@ -191,6 +191,29 @@ class JdbcAgentRepositoryTest {
     }
 
     @Test
+    void toolAuditValidatesEveryAllowlistedArrayElementBeforeInsertion() {
+        String overlongDimension = "x".repeat(129);
+        long toolCallId = toolCalls.start(8L, "getProductDetails", """
+                {"productIds":[10,"alice@example.com","Bearer leaked-token",11,0,-1,1.5,
+                               [13],{"productId":14}],
+                 "skuIds":[21,"api_key=key-value","authorization: Bearer auth-token",22,0],
+                 "dimensions":["price","battery","secret=secret-value","prompt=hidden-prompt",
+                               "reasoning=private-reasoning","%s",["Bearer nested-token"],
+                               {"dimensions":["alice@example.com"]}]}
+                """.formatted(overlongDimension), NOW);
+
+        Map<String, Object> arguments = storedJson(toolCallId, "arguments_json");
+
+        assertThat(arguments).containsEntry("productIds", List.of(10, 11));
+        assertThat(arguments).containsEntry("skuIds", List.of(21, 22));
+        assertThat(arguments).containsEntry("dimensions", List.of("price", "battery"));
+        String persisted = arguments.toString();
+        assertThat(persisted).doesNotContain("alice@example.com", "Bearer", "leaked-token",
+                "api_key", "key-value", "authorization", "auth-token", "secret-value",
+                "hidden-prompt", "private-reasoning", overlongDimension);
+    }
+
+    @Test
     void jsonCodecIgnoresPolymorphicTypeMetadataAndReturnsPlainData() {
         Map<String, Object> decoded = json.readMap("""
                 {"@class":"java.lang.ProcessBuilder","name":"safe","nested":{"@type":"java.lang.Runtime"}}
