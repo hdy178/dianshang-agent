@@ -530,6 +530,31 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void concurrentImmediateTurnsCompleteWithoutCoordinatorDependencyDeadlock() {
+        AgentExecutionPool isolatedPool = new AgentExecutionPool(1, 16, 2, 16);
+        AgentOrchestrator isolated = new AgentOrchestrator(chatModel, toolFactory, conversations,
+                messages, toolCalls, events, properties(Duration.ofSeconds(5),
+                Duration.ofSeconds(1)), () -> NOW, new AgentResponseAssembler(json), isolatedPool);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(text("done")));
+        List<Flux<AgentEvent>> turns = java.util.stream.LongStream.range(0, 8)
+                .mapToObj(ignored -> isolated.stream(command()))
+                .toList();
+
+        long started = System.nanoTime();
+        try {
+            List<AgentEvent> result = Flux.merge(turns).collectList().block(Duration.ofSeconds(2));
+
+            assertThat(result).isNotNull();
+            assertThat(result.stream().filter(event ->
+                    event.type() == AgentEventType.MESSAGE_COMPLETED)).hasSize(8);
+            assertThat(Duration.ofNanos(System.nanoTime() - started))
+                    .isLessThan(Duration.ofSeconds(2));
+        } finally {
+            isolatedPool.close();
+        }
+    }
+
+    @Test
     void saturatedManagedExecutionPoolFailsTurnWithStableBusyCode() throws Exception {
         CountDownLatch occupied = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);

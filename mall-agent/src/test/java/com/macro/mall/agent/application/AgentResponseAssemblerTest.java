@@ -60,7 +60,7 @@ class AgentResponseAssemblerTest {
                    "skus":[{"skuId":111,"price":1099.00,"stock":0}],
                    "attributes":{"battery":"12 hours","reasoning":"private"}}
                 ],
-                "dimensions":["price","stock","battery","prompt"],
+                "dimensions":["price","stock","battery","prompt","memberId"],
                 "missingProductIds":[12],"observedAt":"2026-08-08T10:00:00Z",
                 "memberId":42,"reasoning":"private"}
                 """;
