@@ -616,7 +616,16 @@ class AgentOrchestratorTest {
         orchestrator.stream(command()).collectList().block();
 
         com.fasterxml.jackson.databind.JsonNode structured = json.readTree(stored.get());
+        AgentMessage persistedMessage = new AgentMessage(102L, 7L,
+                com.macro.mall.agent.domain.model.MessageRole.ASSISTANT, "comparison ready",
+                stored.get(), "prompt-v1", "qwen-plus", 1, 2, 3L, 4L, null, NOW);
+        com.macro.mall.agent.api.dto.AgentApiModels.ConversationDetailResponse detail =
+                com.macro.mall.agent.api.dto.AgentApiModels.ConversationDetailResponse.from(
+                        new AgentConversationService.ConversationDetails(
+                                conversations.findOwned(7L, 42L).orElseThrow(),
+                                List.of(persistedMessage)), json);
         assertThat(structured.path("schemaVersion").asText()).isEqualTo("v1");
+        assertThat(detail.messages().get(0).structuredContent()).isEqualTo(structured);
         assertThat(structured.at("/artifacts/0/artifactType").asText()).isEqualTo("comparison");
         assertThat(structured.at("/artifacts/0/comparison/productIds").isArray()).isTrue();
         assertThat(structured.toString()).contains("productIds", "dimensions", "summary",
