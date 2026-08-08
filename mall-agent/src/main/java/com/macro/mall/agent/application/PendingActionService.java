@@ -6,8 +6,11 @@ import com.macro.mall.agent.domain.model.CommerceModels.CartActionPayload;
 import com.macro.mall.agent.domain.model.CommerceModels.CartMutationResult;
 import com.macro.mall.agent.domain.model.PendingAction;
 import com.macro.mall.agent.domain.port.CartPort;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -38,12 +41,20 @@ public class PendingActionService {
             throw AgentApplicationException.badRequest("INVALID_ACTION");
         }
         Instant now = clock.now();
+        PendingAction action;
         try {
-            PendingAction action = PendingAction.create(conversationId, memberId, payload, now,
+            action = PendingAction.create(conversationId, memberId, payload, now,
                     pendingActionTtl, idempotencyKey);
-            return transactions.save(action);
         } catch (IllegalArgumentException exception) {
             throw AgentApplicationException.badRequest("INVALID_ACTION");
+        }
+        try {
+            return transactions.save(action);
+        } catch (DataAccessException persistenceFailure) {
+            if (isDuplicateKey(persistenceFailure)) {
+                throw AgentApplicationException.conflict("ACTION_ALREADY_PREPARED");
+            }
+            throw AgentApplicationException.serviceUnavailable("ACTION_PREPARATION_FAILED");
         }
     }
 
@@ -69,5 +80,25 @@ public class PendingActionService {
 
     public void cancel(long actionId, long memberId) {
         transactions.cancel(actionId, memberId, clock.now());
+    }
+
+    private static boolean isDuplicateKey(DataAccessException failure) {
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 20; depth++) {
+            if (cause instanceof DuplicateKeyException) {
+                return true;
+            }
+            if (cause instanceof SQLException sqlException
+                    && isDuplicateSqlState(sqlException)) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
+    }
+
+    private static boolean isDuplicateSqlState(SQLException exception) {
+        return exception.getErrorCode() == 1062
+                || "23505".equals(exception.getSQLState());
     }
 }
