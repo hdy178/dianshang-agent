@@ -19,6 +19,9 @@ import com.macro.mall.portal.service.OmsCartItemService;
 import com.macro.mall.portal.service.UmsMemberService;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -104,6 +107,32 @@ class PortalCartAdapterTest {
 
         assertThat(adapter.add(action(42L, 10L, 11L, 1, "idem-1")).replayed()).isFalse();
         verify(carts, times(2)).add(any());
+    }
+
+    @Test
+    void concurrentTransactionsHaveOneWinnerAndOneReplay() throws Exception {
+        authenticate(42L);
+        CountDownLatch enteredCart = new CountDownLatch(1);
+        CountDownLatch releaseCart = new CountDownLatch(1);
+        when(carts.add(any())).thenAnswer(invocation -> {
+            enteredCart.countDown();
+            if (!releaseCart.await(2, TimeUnit.SECONDS)) throw new IllegalStateException("timeout");
+            return 1;
+        });
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first = executor.submit(() -> adapter.add(action(42L, 10L, 11L, 2, "idem-race")));
+            assertThat(enteredCart.await(2, TimeUnit.SECONDS)).isTrue();
+            var second = executor.submit(() -> adapter.add(action(42L, 10L, 11L, 2, "idem-race")));
+            releaseCart.countDown();
+
+            assertThat(java.util.List.of(first.get(3, TimeUnit.SECONDS).replayed(),
+                            second.get(3, TimeUnit.SECONDS).replayed()))
+                    .containsExactlyInAnyOrder(false, true);
+        } finally {
+            executor.shutdownNow();
+        }
+        verify(carts, times(1)).add(any());
     }
 
     private void authenticate(long memberId) {

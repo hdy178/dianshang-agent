@@ -49,6 +49,20 @@ class RedisPreferenceCacheAdapterTest {
     }
 
     @Test
+    void typedPayloadRoundTripsWithoutArbitraryTypeMetadata() {
+        when(values.get("agent:preference:42")).thenReturn("{\"brandIds\":[1],"
+                + "\"categoryIds\":[2],\"typicalBudget\":88.00,"
+                + "\"attributes\":{\"style\":\"minimal\"}}");
+
+        MemberPreferences restored = adapter.get(42L).orElseThrow();
+
+        assertThat(restored.brandIds()).containsExactly(1L);
+        assertThat(restored.categoryIds()).containsExactly(2L);
+        assertThat(restored.typicalBudget()).isEqualByComparingTo("88.00");
+        assertThat(restored.attributes()).containsEntry("style", "minimal");
+    }
+
+    @Test
     void corruptAndRuntimeFailuresAreMissOrNoopAndMetered() {
         when(values.get("agent:preference:42")).thenReturn("[\"java.lang.Runtime\"]")
                 .thenThrow(new RuntimeException("redis down"));
@@ -66,5 +80,18 @@ class RedisPreferenceCacheAdapterTest {
 
         doThrow(new AssertionError("fatal")).when(redis).delete("agent:preference:43");
         assertThatThrownBy(() -> adapter.evict(43L)).isInstanceOf(AssertionError.class);
+    }
+
+    @Test
+    void putFailureIsNoopAndInvalidTtlIsRejected() {
+        MemberPreferences preferences = MemberPreferences.empty();
+        doThrow(new RuntimeException("redis down")).when(values).set(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.eq(TimeUnit.SECONDS));
+
+        adapter.put(42L, preferences, Duration.ofSeconds(30));
+        assertThat(meters.counter("agent.preference.cache.errors").count()).isEqualTo(1);
+        assertThatThrownBy(() -> adapter.put(42L, preferences, Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

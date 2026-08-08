@@ -99,15 +99,6 @@ class AgentPortalHostSmokeTest {
     @MockitoBean
     private MemberReadHistoryRepository memberReadHistory;
 
-    @MockitoBean
-    private MemberPreferencePort memberPreferences;
-
-    @MockitoBean
-    private CartPort cart;
-
-    @MockitoBean
-    private PreferenceCachePort preferenceCache;
-
     @Test
     void realPortalHostOwnsTheCompleteAgentRuntime() {
         assertThat(context.getBean(AgentConversationController.class)).isNotNull();
@@ -130,6 +121,11 @@ class AgentPortalHostSmokeTest {
                 .isInstanceOf(PortalProductCatalogAdapter.class);
         assertThat(context.getBean(com.macro.mall.agent.domain.port.PromotionPort.class))
                 .isInstanceOf(PortalPromotionAdapter.class);
+        assertThat(context.getBean(CartPort.class)).isInstanceOf(PortalCartAdapter.class);
+        assertThat(context.getBean(MemberPreferencePort.class))
+                .isInstanceOf(PortalMemberPreferenceAdapter.class);
+        assertThat(context.getBean(PreferenceCachePort.class))
+                .isInstanceOf(RedisPreferenceCacheAdapter.class);
     }
 
     @Test
@@ -138,6 +134,9 @@ class AgentPortalHostSmokeTest {
         assertThat(count("SELECT COUNT(*) FROM ai_conversation")).isZero();
         assertThat(count("SELECT COUNT(*) FROM flyway_agent_schema_history "
                 + "WHERE version = '1' AND success = TRUE")).isOne();
+        assertThat(count("SELECT COUNT(*) FROM flyway_agent_schema_history "
+                + "WHERE version = '2' AND success = TRUE")).isOne();
+        assertThat(count("SELECT COUNT(*) FROM ai_cart_execution")).isZero();
     }
 
     @Test

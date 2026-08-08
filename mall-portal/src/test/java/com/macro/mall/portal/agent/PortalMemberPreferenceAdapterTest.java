@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.macro.mall.agent.domain.model.CommerceModels.MemberPreferences;
 import com.macro.mall.agent.domain.port.PreferenceCachePort;
@@ -18,12 +19,15 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class PortalMemberPreferenceAdapterTest {
 
     private JdbcTemplate jdbc;
     private PreferenceCachePort cache;
     private PortalMemberPreferenceAdapter adapter;
+    private TransactionTemplate transactions;
 
     @BeforeEach
     void setUp() {
@@ -38,6 +42,7 @@ class PortalMemberPreferenceAdapterTest {
         cache = mock(PreferenceCachePort.class);
         adapter = new PortalMemberPreferenceAdapter(source, cache,
                 Clock.fixed(Instant.parse("2026-08-09T00:00:00Z"), ZoneOffset.UTC));
+        transactions = new TransactionTemplate(new DataSourceTransactionManager(source));
     }
 
     @Test
@@ -47,7 +52,11 @@ class PortalMemberPreferenceAdapterTest {
 
         adapter.replaceAuthorizedPreferences(7L, preferences);
 
-        assertThat(adapter.findAuthorizedPreferences(7L)).isEqualTo(preferences);
+        MemberPreferences restored = adapter.findAuthorizedPreferences(7L);
+        assertThat(restored.brandIds()).containsExactlyInAnyOrderElementsOf(preferences.brandIds());
+        assertThat(restored.categoryIds()).containsExactlyInAnyOrderElementsOf(preferences.categoryIds());
+        assertThat(restored.typicalBudget()).isEqualByComparingTo(preferences.typicalBudget());
+        assertThat(restored.attributes()).isEqualTo(preferences.attributes());
         assertThat(jdbc.queryForList("SELECT preference_key FROM ai_user_memory "
                 + "WHERE deleted_at IS NULL", String.class))
                 .containsExactlyInAnyOrder("brandIds", "categoryIds", "typicalBudget", "attributes");
@@ -89,6 +98,26 @@ class PortalMemberPreferenceAdapterTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_user_memory "
                 + "WHERE member_id=8 AND deleted_at IS NULL", Long.class)).isOne();
         verify(cache).evict(7L);
+    }
+
+    @Test
+    void rollbackDoesNotEvictOrPublishUncommittedPreferences() {
+        transactions.executeWithoutResult(status -> {
+            adapter.replaceAuthorizedPreferences(7L, MemberPreferences.empty());
+            status.setRollbackOnly();
+        });
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_user_memory", Long.class)).isZero();
+        org.mockito.Mockito.verify(cache, org.mockito.Mockito.never()).evict(7L);
+    }
+
+    @Test
+    void cacheHitAvoidsDatabaseAndReturnsTypedValue() {
+        MemberPreferences cached = new MemberPreferences(Set.of(9L), Set.of(), null, Map.of());
+        when(cache.get(7L)).thenReturn(java.util.Optional.of(cached));
+
+        assertThat(adapter.findAuthorizedPreferences(7L)).isSameAs(cached);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_user_memory", Long.class)).isZero();
     }
 
     private void insert(long member, String key, String json, String expires, String deleted) {
