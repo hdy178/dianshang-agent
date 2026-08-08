@@ -88,7 +88,10 @@ class JdbcAgentApiRepositoryTest {
         actions.save(PendingAction.create(owned.id(), 42L, new CartActionPayload(1, 2, 1), NOW,
                 Duration.ofMinutes(10), "owned-action"));
         feedback.save(AgentFeedback.create(ownedMessage.id(), 42L, 1, "HELPFUL", null, null, NOW));
-        jdbc.sql("INSERT INTO ai_user_memory (member_id, preference_key, value_json, consent_version, created_at) VALUES (42, 'brand', '{}', 'v1', :now)")
+        jdbc.sql("INSERT INTO ai_user_memory (member_id, preference_key, value_json, "
+                        + "source_message_id, consent_version, created_at) "
+                        + "VALUES (42, 'brand', '{}', :sourceMessageId, 'v1', :now)")
+                .param("sourceMessageId", ownedMessage.id())
                 .param("now", java.sql.Timestamp.from(NOW)).update();
 
         conversationService.delete(owned.id(), 42L);
@@ -103,6 +106,54 @@ class JdbcAgentApiRepositoryTest {
         assertThat(count("ai_message", "id", keptMessage.id())).isOne();
         assertThat(jdbc.sql("SELECT COUNT(*) FROM ai_user_memory WHERE member_id=42")
                 .query(Long.class).single()).isOne();
+        assertThat(jdbc.sql("SELECT source_message_id FROM ai_user_memory WHERE member_id=42")
+                .query(Long.class).optional()).isEmpty();
+    }
+
+    @Test
+    void deletedConversationCannotRaceInOrphanedDerivedRows() {
+        Conversation deleted = conversations.save(Conversation.start(42L, "deleted", NOW));
+        AgentMessage deletedMessage = messages.append(AgentMessage.user(
+                deleted.id(), "gone", NOW));
+        conversationService.delete(deleted.id(), 42L);
+
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO ai_message "
+                        + "(conversation_id, role, content_text, created_at) "
+                        + "VALUES (:conversationId, 'USER', 'orphan', :now)")
+                .param("conversationId", deleted.id())
+                .param("now", java.sql.Timestamp.from(NOW)).update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO ai_pending_action "
+                        + "(conversation_id, member_id, action_type, payload_json, payload_hash, "
+                        + "idempotency_key, status, expires_at, version, created_at) VALUES "
+                        + "(:conversationId, 42, 'ADD_TO_CART', '{}', :hash, 'orphan-action', "
+                        + "'PENDING', :expiresAt, 0, :now)")
+                .param("conversationId", deleted.id()).param("hash", "a".repeat(64))
+                .param("expiresAt", java.sql.Timestamp.from(NOW.plusSeconds(60)))
+                .param("now", java.sql.Timestamp.from(NOW)).update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO ai_agent_event "
+                        + "(conversation_id, message_id, sequence_no, event_type, payload_json, "
+                        + "created_at) VALUES (:conversationId, :messageId, 0, 'MESSAGE_STARTED', "
+                        + "'{}', :now)")
+                .param("conversationId", deleted.id()).param("messageId", deletedMessage.id())
+                .param("now", java.sql.Timestamp.from(NOW)).update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO ai_feedback "
+                        + "(message_id, member_id, rating, created_at) "
+                        + "VALUES (:messageId, 42, 1, :now)")
+                .param("messageId", deletedMessage.id())
+                .param("now", java.sql.Timestamp.from(NOW)).update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ai_message WHERE conversation_id = :id")
+                .param("id", deleted.id()).query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ai_pending_action WHERE conversation_id = :id")
+                .param("id", deleted.id()).query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ai_agent_event WHERE conversation_id = :id")
+                .param("id", deleted.id()).query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM ai_feedback WHERE message_id = :id")
+                .param("id", deletedMessage.id()).query(Long.class).single()).isZero();
     }
 
     @Test

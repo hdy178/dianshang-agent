@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +56,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import reactor.core.publisher.Flux;
 import reactor.core.Disposable;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 class AgentOrchestratorTest {
@@ -539,6 +541,87 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void startedAndRawTextChunksAreObservableBeforeModelStreamCompletes() {
+        Sinks.Many<ChatResponse> model = Sinks.many().unicast().onBackpressureBuffer();
+        when(chatModel.stream(any(Prompt.class))).thenReturn(model.asFlux());
+
+        StepVerifier.create(orchestrator.stream(command()))
+                .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_STARTED)
+                .then(() -> model.tryEmitNext(text("hel")))
+                .expectNextMatches(event -> event.type() == AgentEventType.TEXT_DELTA
+                        && "hel".equals(event.data().get("delta")))
+                .then(() -> model.tryEmitNext(text("lo")))
+                .expectNextMatches(event -> event.type() == AgentEventType.TEXT_DELTA
+                        && "lo".equals(event.data().get("delta")))
+                .then(model::tryEmitComplete)
+                .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_COMPLETED)
+                .verifyComplete();
+
+        verify(messages).completeAssistant(anyLong(),
+                org.mockito.ArgumentMatchers.eq("hello"), anyString(), anyInt(), anyInt(),
+                org.mockito.ArgumentMatchers.longThat(firstTokenMs -> firstTokenMs >= 0L),
+                anyLong());
+        verify(chatModel, never()).call(any(Prompt.class));
+    }
+
+    @Test
+    void toolStartedIsObservableBeforeBlockingToolCompletes() {
+        CountDownLatch toolStarted = new CountDownLatch(1);
+        CountDownLatch releaseTool = new CountDownLatch(1);
+        when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
+                callback("searchProducts", arguments -> {
+                    toolStarted.countDown();
+                    awaitIgnoringInterrupt(releaseTool);
+                    return "{\"products\":[]}";
+                })
+        });
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                Flux.just(toolCalls(1)), Flux.just(text("done")));
+
+        StepVerifier.create(orchestrator.stream(command()))
+                .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_STARTED)
+                .expectNextMatches(event -> event.type() == AgentEventType.TOOL_STARTED)
+                .then(() -> assertThat(toolStarted.getCount()).isZero())
+                .then(releaseTool::countDown)
+                .thenConsumeWhile(event -> event.type() != AgentEventType.MESSAGE_COMPLETED)
+                .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_COMPLETED)
+                .verifyComplete();
+    }
+
+    @Test
+    void persistedStructuredContentRestoresAllowlistedComparisonWithoutIdentityData()
+            throws Exception {
+        String comparison = """
+                {"products":[{"productId":10,"name":"A"},{"productId":11,"name":"B",\
+                "memberId":42}],"dimensions":["price","battery"],"missingProductIds":[12],\
+                "observedAt":"2026-08-08T10:00:00Z","memberId":42,"reasoning":"private"}
+                """;
+        when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
+                callback("compareProducts", arguments -> comparison)
+        });
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                Flux.just(toolRequest("compareProducts", "{\"productIds\":[10,11,12],"
+                        + "\"dimensions\":[\"price\",\"battery\"]}")),
+                Flux.just(text("comparison ready")));
+        AtomicReference<String> stored = new AtomicReference<>();
+        doAnswer(invocation -> {
+            stored.set(invocation.getArgument(2));
+            return null;
+        }).when(messages).completeAssistant(anyLong(), anyString(), anyString(), anyInt(), anyInt(),
+                anyLong(), anyLong());
+
+        orchestrator.stream(command()).collectList().block();
+
+        com.fasterxml.jackson.databind.JsonNode structured = json.readTree(stored.get());
+        assertThat(structured.path("schemaVersion").asText()).isEqualTo("v1");
+        assertThat(structured.at("/artifacts/0/artifactType").asText()).isEqualTo("comparison");
+        assertThat(structured.at("/artifacts/0/comparison/productIds").isArray()).isTrue();
+        assertThat(structured.toString()).contains("productIds", "dimensions", "summary",
+                        "missingProductIds", "observedAt")
+                .doesNotContain("memberId", "reasoning", "private");
+    }
+
+    @Test
     void auditArgumentsAreMinimizedBeforeRepositoryReceivesThem() {
         ChatResponse toolRequest = new ChatResponse(List.of(new Generation(
                 AssistantMessage.builder().content("").toolCalls(List.of(
@@ -619,6 +702,12 @@ class AgentOrchestratorTest {
         }
         return new ChatResponse(List.of(new Generation(AssistantMessage.builder()
                 .content("").toolCalls(calls).build())));
+    }
+
+    private static ChatResponse toolRequest(String name, String arguments) {
+        return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall(
+                        "call-1", "function", name, arguments))).build())));
     }
 
     private static ToolCallback callback(String name, Function<String, String> implementation) {
