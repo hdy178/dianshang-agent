@@ -40,7 +40,7 @@ class PendingActionTest {
                 7L, 42L, new CartActionPayload(100L, 101L, 1),
                 Instant.parse("2026-08-08T10:00:00Z"), Duration.ofMinutes(10), "idem-1");
         PendingAction confirmed = pending.confirm(42L, Instant.parse("2026-08-08T10:01:00Z"));
-        PendingAction cancelled = new PendingAction(
+        PendingAction cancelled = PendingAction.rehydrate(
                 null, 7L, 42L, new CartActionPayload(100L, 101L, 1),
                 PayloadHasher.sha256(new CartActionPayload(100L, 101L, 1)), "idem-1",
                 PendingActionStatus.CANCELLED, Instant.parse("2026-08-08T10:10:00Z"), null, 0L);
@@ -56,6 +56,23 @@ class PendingActionTest {
 
         assertThat(command.memberId()).isEqualTo(42L);
         assertThat(command.payload()).isEqualTo(new CartActionPayload(100L, 101L, 1));
+    }
+
+    @Test
+    void rehydratedConfirmedActionCannotForgeAnExecutableCartCommand() {
+        PendingAction confirmed = PendingAction.create(
+                        7L, 42L, new CartActionPayload(100L, 101L, 1),
+                        Instant.parse("2026-08-08T10:00:00Z"), Duration.ofMinutes(10), "idem-1")
+                .confirm(42L, Instant.parse("2026-08-08T10:01:00Z"));
+        PendingAction rehydrated = PendingAction.rehydrate(
+                confirmed.id(), confirmed.conversationId(), confirmed.memberId(), confirmed.payload(),
+                confirmed.payloadHash(), confirmed.idempotencyKey(), PendingActionStatus.CONFIRMED,
+                confirmed.expiresAt(), confirmed.executedAt(), confirmed.version());
+
+        assertThatThrownBy(rehydrated::toConfirmedCartAction)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Action has no live confirmation");
+        assertThat(confirmed.toConfirmedCartAction().memberId()).isEqualTo(42L);
     }
 
     @Test
