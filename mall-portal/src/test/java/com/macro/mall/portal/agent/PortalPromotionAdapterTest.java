@@ -3,6 +3,7 @@ package com.macro.mall.portal.agent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -12,7 +13,6 @@ import com.macro.mall.agent.application.AgentApplicationException;
 import com.macro.mall.agent.application.AgentClock;
 import com.macro.mall.agent.domain.model.CommerceModels.CartCandidate;
 import com.macro.mall.agent.domain.model.CommerceModels.PromotionQuote;
-import com.macro.mall.model.OmsCartItem;
 import com.macro.mall.portal.domain.CartPromotionItem;
 import com.macro.mall.portal.service.OmsPromotionService;
 import java.math.BigDecimal;
@@ -22,7 +22,6 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -49,17 +48,18 @@ class PortalPromotionAdapterTest {
 
         adapter.quote(42L, List.of(new CartCandidate(10L, 11L, 2)));
 
-        ArgumentCaptor<List<OmsCartItem>> items = ArgumentCaptor.forClass(List.class);
-        verify(promotions).calcCartPromotion(items.capture());
-        assertThat(items.getValue()).singleElement().satisfies(item -> {
-            assertThat(item.getMemberId()).isEqualTo(42L);
-            assertThat(item.getProductId()).isEqualTo(10L);
-            assertThat(item.getProductSkuId()).isEqualTo(11L);
-            assertThat(item.getQuantity()).isEqualTo(2);
-            assertThat(item.getId()).isNull();
-            assertThat(item.getPrice()).isNull();
-            assertThat(item.getMemberNickname()).isNull();
-        });
+        verify(promotions).calcCartPromotion(argThat(items -> {
+            assertThat(items).singleElement().satisfies(item -> {
+                assertThat(item.getMemberId()).isEqualTo(42L);
+                assertThat(item.getProductId()).isEqualTo(10L);
+                assertThat(item.getProductSkuId()).isEqualTo(11L);
+                assertThat(item.getQuantity()).isEqualTo(2);
+                assertThat(item.getId()).isNull();
+                assertThat(item.getPrice()).isNull();
+                assertThat(item.getMemberNickname()).isNull();
+            });
+            return true;
+        }));
     }
 
     @Test
@@ -90,6 +90,18 @@ class PortalPromotionAdapterTest {
     }
 
     @Test
+    void unsafeOrCredentialLikePromotionMessagesAreNotExposed() {
+        when(promotions.calcCartPromotion(anyList())).thenReturn(List.of(
+                promotionItem("10", "0", 1, "<b>offer</b>"),
+                promotionItem("10", "0", 1, "Authorization: Bearer leaked"),
+                promotionItem("10", "0", 1, "safe offer")));
+
+        PromotionQuote quote = adapter.quote(42L, List.of(new CartCandidate(10L, 11L, 1)));
+
+        assertThat(quote.appliedPromotions()).containsExactly("safe offer");
+    }
+
+    @Test
     void emptyCandidatesReturnZeroWithoutCallingMall() {
         PromotionQuote quote = adapter.quote(42L, List.of());
 
@@ -107,13 +119,16 @@ class PortalPromotionAdapterTest {
     }
 
     @Test
-    void nullOrEmptyMallResultReturnsStableZeroQuote() {
-        when(promotions.calcCartPromotion(anyList())).thenReturn(null, List.of());
+    void nullOrEmptyMallResultReturnsStableUpstreamErrorInsteadOfAFreeBasket() {
+        when(promotions.calcCartPromotion(anyList())).thenReturn(null).thenReturn(List.of());
 
-        assertThat(adapter.quote(42L, List.of(new CartCandidate(10L, 11L, 1))).payableAmount())
-                .isEqualByComparingTo(BigDecimal.ZERO);
-        assertThat(adapter.quote(42L, List.of(new CartCandidate(10L, 11L, 1))).payableAmount())
-                .isEqualByComparingTo(BigDecimal.ZERO);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> adapter.quote(42L,
+                    List.of(new CartCandidate(10L, 11L, 1))))
+                    .isInstanceOf(AgentApplicationException.class)
+                    .satisfies(error -> assertThat(((AgentApplicationException) error).code())
+                            .isEqualTo("INVALID_PROMOTION_RESULT"));
+        }
     }
 
     @Test
