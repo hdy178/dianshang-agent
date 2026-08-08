@@ -3,6 +3,7 @@ package com.macro.mall.agent.application;
 import com.macro.mall.agent.domain.model.AgentEvent;
 import com.macro.mall.agent.domain.model.AgentEventType;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 
 public final class AgentEvents {
@@ -79,7 +80,8 @@ public final class AgentEvents {
     private static AgentEvent event(long conversationId, long messageId, long sequence,
                                     AgentEventType type, String traceId, Map<String, Object> data,
                                     String code, Instant now) {
-        return new AgentEvent(conversationId, messageId, sequence, type, traceId, data, code, now);
+        return new AgentEvent(conversationId, messageId, sequence, type, traceId, data, code,
+                now.truncatedTo(ChronoUnit.MICROS));
     }
 
     private static int safeTokenSum(int inputTokens, int outputTokens) {
