@@ -26,6 +26,8 @@ CREATE TABLE ai_pending_action (
   version BIGINT NOT NULL DEFAULT 0,
   created_at TIMESTAMP(6) NOT NULL,
   PRIMARY KEY (id),
+  CONSTRAINT fk_ai_pending_conversation FOREIGN KEY (conversation_id)
+    REFERENCES ai_conversation (id) ON DELETE CASCADE,
   UNIQUE KEY uk_ai_action_member_idempotency (member_id, idempotency_key),
   INDEX idx_ai_action_owner_status (member_id, status, expires_at)
 );
@@ -45,6 +47,8 @@ CREATE TABLE ai_message (
   error_code VARCHAR(64) NULL,
   created_at TIMESTAMP(6) NOT NULL,
   PRIMARY KEY (id),
+  CONSTRAINT fk_ai_message_conversation FOREIGN KEY (conversation_id)
+    REFERENCES ai_conversation (id) ON DELETE CASCADE,
   INDEX idx_ai_message_conversation_created (conversation_id, created_at)
 );
 
@@ -59,6 +63,8 @@ CREATE TABLE ai_tool_call (
   error_code VARCHAR(64) NULL,
   created_at TIMESTAMP(6) NOT NULL,
   PRIMARY KEY (id),
+  CONSTRAINT fk_ai_tool_message FOREIGN KEY (message_id)
+    REFERENCES ai_message (id) ON DELETE CASCADE,
   INDEX idx_ai_tool_message (message_id, created_at)
 );
 
@@ -71,6 +77,10 @@ CREATE TABLE ai_agent_event (
   payload_json LONGTEXT NOT NULL,
   created_at TIMESTAMP(6) NOT NULL,
   PRIMARY KEY (id),
+  CONSTRAINT fk_ai_event_conversation FOREIGN KEY (conversation_id)
+    REFERENCES ai_conversation (id) ON DELETE CASCADE,
+  CONSTRAINT fk_ai_event_message FOREIGN KEY (message_id)
+    REFERENCES ai_message (id) ON DELETE CASCADE,
   UNIQUE KEY uk_ai_event_message_sequence (message_id, sequence_no),
   INDEX idx_ai_event_replay (conversation_id, message_id, sequence_no)
 );
@@ -86,6 +96,8 @@ CREATE TABLE ai_user_memory (
   deleted_at TIMESTAMP(6) NULL,
   created_at TIMESTAMP(6) NOT NULL,
   PRIMARY KEY (id),
+  CONSTRAINT fk_ai_memory_source_message FOREIGN KEY (source_message_id)
+    REFERENCES ai_message (id) ON DELETE SET NULL,
   INDEX idx_ai_memory_member_active (member_id, deleted_at)
 );
 
@@ -99,6 +111,7 @@ CREATE TABLE ai_feedback (
   evaluation_id VARCHAR(80) NULL,
   created_at TIMESTAMP(6) NOT NULL,
   PRIMARY KEY (id),
+  CONSTRAINT fk_ai_feedback_message FOREIGN KEY (message_id)
+    REFERENCES ai_message (id) ON DELETE CASCADE,
   UNIQUE KEY uk_ai_feedback_message_member (message_id, member_id)
 );
-

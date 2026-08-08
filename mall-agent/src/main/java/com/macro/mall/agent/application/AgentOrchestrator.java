@@ -19,6 +19,9 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -27,6 +30,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -34,6 +38,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 @Service
@@ -72,7 +77,18 @@ public class AgentOrchestrator {
     }
 
     public Flux<AgentEvent> stream(AgentTurnCommand command) {
-        Flux<AgentEvent> serverOwned = Flux.defer(() -> {
+        Sinks.Many<AgentEvent> sink = Sinks.many().replay().all();
+        AtomicBoolean started = new AtomicBoolean();
+        return Flux.defer(() -> {
+            if (started.compareAndSet(false, true)) {
+                startServerExecution(command, sink);
+            }
+            return sink.asFlux();
+        });
+    }
+
+    private void startServerExecution(AgentTurnCommand command, Sinks.Many<AgentEvent> sink) {
+        Mono.fromRunnable(() -> {
             conversations.findOwned(command.conversationId(), command.memberId())
                     .orElseThrow(() -> AgentApplicationException.notFound(
                             "CONVERSATION_NOT_FOUND"));
@@ -84,35 +100,41 @@ public class AgentOrchestrator {
             ExecutionState state = ExecutionState.start(command, assistant.id(),
                     UUID.randomUUID().toString(), properties.maxToolCalls(),
                     properties.turnTimeout());
-            Mono<List<AgentEvent>> work = Mono.fromCallable(() -> {
+            Mono.fromRunnable(() -> {
                         if (!state.tryStartExecution()) {
-                            return List.<AgentEvent>of();
+                            return;
                         }
                         try {
-                            return executeTurn(command, state);
+                            executeTurn(command, state, sink);
                         } finally {
                             state.markExecutionFinished();
                         }
                     })
-                    .doOnCancel(state::requestTurnCancellation)
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(properties.turnTimeout())
                     .onErrorResume(TimeoutException.class, failure -> {
                         state.requestTurnCancellation();
                         state.cancelCurrentDependency(CANCELLATION_JOIN_BUDGET);
                         state.awaitExecutionFinished(CANCELLATION_JOIN_BUDGET);
-                        return Mono.just(failTurn(state, "TURN_TIMEOUT"));
-                    });
-            return work
-                    .flatMapMany(Flux::fromIterable)
-                    .onErrorResume(failure -> recoverUnexpected(state));
-        });
-        return serverOwned.cache();
+                        failTurn(state, "TURN_TIMEOUT", sink);
+                        return Mono.empty();
+                    })
+                    .onErrorResume(failure -> {
+                        recoverUnexpected(state, sink);
+                        return Mono.empty();
+                    })
+                    .doFinally(ignored -> sink.tryEmitComplete())
+                    .block();
+        }).subscribeOn(Schedulers.boundedElastic())
+                .subscribe(ignored -> { }, sink::tryEmitError);
     }
 
-    private List<AgentEvent> executeTurn(AgentTurnCommand command, ExecutionState state) {
-        List<AgentEvent> emitted = new ArrayList<>();
-        persist(emitted, AgentEvents.started(state.conversationId(), state.assistantMessageId(),
+    private void executeTurn(AgentTurnCommand command, ExecutionState state,
+                             Sinks.Many<AgentEvent> sink) {
+        AgentResponseAssembler.TurnAccumulator structured = assembler.newTurn();
+        StringBuilder assistantContent = new StringBuilder();
+        AtomicLong firstTokenMs = new AtomicLong(-1L);
+        persist(sink, AgentEvents.started(state.conversationId(), state.assistantMessageId(),
                 state.nextSequence(), state.traceId(), clock.now()), state);
 
         AgentExecutionContext context = new AgentExecutionContext(state.memberId(),
@@ -133,17 +155,20 @@ public class AgentOrchestrator {
 
         while (!state.terminated() && !state.turnCancellationRequested()) {
             Prompt prompt = new Prompt(List.copyOf(history), options);
-            ModelResult modelResult = executeModel(prompt, state);
+            ModelResult modelResult = executeModel(prompt, state, sink, assistantContent,
+                    firstTokenMs);
             if (state.terminated() || state.turnCancellationRequested()) {
-                return emitted;
+                return;
             }
             if (!modelResult.succeeded()) {
-                return finishFailure(emitted, state, modelResult.errorCode());
+                finishFailure(sink, state, modelResult.errorCode());
+                return;
             }
             ChatResponse response = modelResult.response();
             if (response == null || response.getResult() == null
                     || response.getResult().getOutput() == null) {
-                return finishFailure(emitted, state, "MODEL_RESPONSE_INVALID");
+                finishFailure(sink, state, "MODEL_RESPONSE_INVALID");
+                return;
             }
             Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
             if (usage != null) {
@@ -153,36 +178,34 @@ public class AgentOrchestrator {
             }
             AssistantMessage output = response.getResult().getOutput();
             if (!output.hasToolCalls()) {
-                String content = output.getText() == null ? "" : output.getText();
-                if (!content.isBlank()) {
-                    persist(emitted, AgentEvents.delta(state.conversationId(),
-                            state.assistantMessageId(), state.nextSequence(), state.traceId(),
-                            content, clock.now()), state);
-                }
+                String content = assistantContent.toString();
                 if (!state.terminate()) {
-                    return emitted;
+                    return;
                 }
                 messages.completeAssistant(state.assistantMessageId(), content,
-                        assembler.structuredContent(), inputTokens, outputTokens, 0L,
+                        structured.structuredContent(), inputTokens, outputTokens,
+                        Math.max(0L, firstTokenMs.get()),
                         state.elapsedMillis());
-                persistTerminal(emitted, AgentEvents.completed(state.conversationId(),
+                persistTerminal(sink, AgentEvents.completed(state.conversationId(),
                         state.assistantMessageId(), state.nextSequence(), state.traceId(),
                         state.elapsedMillis(), inputTokens, outputTokens, clock.now()));
-                return emitted;
+                return;
             }
 
             history.add(output);
             List<ToolResponseMessage.ToolResponse> toolResponses = new ArrayList<>();
             for (AssistantMessage.ToolCall requested : output.getToolCalls()) {
                 if (state.terminated() || state.turnCancellationRequested()) {
-                    return emitted;
+                    return;
                 }
                 if (!state.consumeToolCall()) {
-                    return finishFailure(emitted, state, "TOOL_BUDGET_EXCEEDED");
+                    finishFailure(sink, state, "TOOL_BUDGET_EXCEEDED");
+                    return;
                 }
                 ToolCallback callback = callbackByName.get(requested.name());
                 if (callback == null) {
-                    return finishFailure(emitted, state, "UNKNOWN_TOOL");
+                    finishFailure(sink, state, "UNKNOWN_TOOL");
+                    return;
                 }
                 String safeArguments = assembler.auditArguments(requested.name(),
                         requested.arguments());
@@ -191,44 +214,47 @@ public class AgentOrchestrator {
                     auditId = toolCalls.start(state.assistantMessageId(), requested.name(),
                             safeArguments, clock.now());
                 } catch (RuntimeException auditFailure) {
-                    return finishFailure(emitted, state, "TOOL_AUDIT_FAILED");
+                    finishFailure(sink, state, "TOOL_AUDIT_FAILED");
+                    return;
                 }
-                persist(emitted, AgentEvents.toolStarted(state.conversationId(),
+                persist(sink, AgentEvents.toolStarted(state.conversationId(),
                         state.assistantMessageId(), state.nextSequence(), state.traceId(),
                         requested.name(), auditId, clock.now()), state);
 
                 ToolResult toolResult = executeTool(callback, requested.arguments(), state);
                 if (!toolResult.succeeded()) {
                     toolCalls.fail(auditId, toolResult.errorCode(), toolResult.durationMs());
-                    persist(emitted, AgentEvents.toolFailed(state.conversationId(),
+                    persist(sink, AgentEvents.toolFailed(state.conversationId(),
                             state.assistantMessageId(), state.nextSequence(), state.traceId(),
                             requested.name(), auditId, toolResult.durationMs(),
                             toolResult.errorCode(), clock.now()), state);
                     if (state.turnCancellationRequested()) {
-                        return emitted;
+                        return;
                     }
-                    return finishFailure(emitted, state, toolResult.errorCode());
+                    finishFailure(sink, state, toolResult.errorCode());
+                    return;
                 }
                 if (state.turnCancellationRequested()) {
-                    return emitted;
+                    return;
                 }
 
                 String result = toolResult.result();
+                structured.record(requested.name(), result);
                 toolCalls.succeed(auditId, assembler.auditResult(result),
                         toolResult.durationMs());
-                persist(emitted, AgentEvents.toolCompleted(state.conversationId(),
+                persist(sink, AgentEvents.toolCompleted(state.conversationId(),
                         state.assistantMessageId(), state.nextSequence(), state.traceId(),
                         requested.name(), auditId, toolResult.durationMs(),
                         assembler.resultCount(result), clock.now()), state);
                 Map<String, Object> artifact = assembler.artifactData(requested.name(), result);
                 if (!artifact.isEmpty()) {
-                    persist(emitted, AgentEvents.artifact(state.conversationId(),
+                    persist(sink, AgentEvents.artifact(state.conversationId(),
                             state.assistantMessageId(), state.nextSequence(), state.traceId(),
                             artifact, clock.now()), state);
                 }
                 Map<String, Object> action = assembler.actionData(requested.name(), result);
                 if (!action.isEmpty()) {
-                    persist(emitted, AgentEvents.actionRequired(state.conversationId(),
+                    persist(sink, AgentEvents.actionRequired(state.conversationId(),
                             state.assistantMessageId(), state.nextSequence(), state.traceId(),
                             action, clock.now()), state);
                 }
@@ -237,13 +263,22 @@ public class AgentOrchestrator {
             }
             history.add(ToolResponseMessage.builder().responses(toolResponses).build());
         }
-        return emitted;
     }
 
-    private ModelResult executeModel(Prompt prompt, ExecutionState state) {
+    private ModelResult executeModel(Prompt prompt, ExecutionState state,
+                                     Sinks.Many<AgentEvent> sink,
+                                     StringBuilder assistantContent,
+                                     AtomicLong firstTokenMs) {
         AgentExecutionPool.Execution<ChatResponse> execution;
         try {
-            execution = executionPool.submit(() -> chatModel.call(prompt));
+            execution = executionPool.submit(() -> {
+                AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
+                Flux<ChatResponse> raw = chatModel.stream(prompt)
+                        .doOnNext(chunk -> appendRawText(chunk, state, sink, assistantContent,
+                                firstTokenMs));
+                new MessageAggregator().aggregate(raw, aggregated::set).blockLast();
+                return aggregated.get();
+            });
         } catch (RejectedExecutionException rejected) {
             return new ModelResult(null, "AGENT_BUSY");
         }
@@ -272,6 +307,23 @@ public class AgentOrchestrator {
         } finally {
             state.clearDependency(execution);
         }
+    }
+
+    private void appendRawText(ChatResponse chunk, ExecutionState state,
+                               Sinks.Many<AgentEvent> sink, StringBuilder assistantContent,
+                               AtomicLong firstTokenMs) {
+        if (chunk == null || chunk.getResult() == null || chunk.getResult().getOutput() == null) {
+            return;
+        }
+        String delta = chunk.getResult().getOutput().getText();
+        if (delta == null || delta.isEmpty() || state.terminated()
+                || state.turnCancellationRequested()) {
+            return;
+        }
+        firstTokenMs.compareAndSet(-1L, state.elapsedMillis());
+        assistantContent.append(delta);
+        persist(sink, AgentEvents.delta(state.conversationId(), state.assistantMessageId(),
+                state.nextSequence(), state.traceId(), delta, clock.now()), state);
     }
 
     private ModelResult cancelledModelResult(boolean joined) {
@@ -368,49 +420,45 @@ public class AgentOrchestrator {
         return history;
     }
 
-    private List<AgentEvent> finishFailure(List<AgentEvent> emitted, ExecutionState state,
-                                           String code) {
+    private void finishFailure(Sinks.Many<AgentEvent> sink, ExecutionState state, String code) {
         if (!state.terminate()) {
-            return emitted;
+            return;
         }
         messages.failAssistant(state.assistantMessageId(), "", code, state.elapsedMillis());
-        persistTerminal(emitted, AgentEvents.failed(state.conversationId(),
+        persistTerminal(sink, AgentEvents.failed(state.conversationId(),
                 state.assistantMessageId(), state.nextSequence(), state.traceId(), code,
                 clock.now()));
-        return emitted;
     }
 
-    private List<AgentEvent> failTurn(ExecutionState state, String code) {
-        List<AgentEvent> emitted = new ArrayList<>();
+    private void failTurn(ExecutionState state, String code, Sinks.Many<AgentEvent> sink) {
         if (state.terminate()) {
             messages.failAssistant(state.assistantMessageId(), "", code, state.elapsedMillis());
-            persistTerminal(emitted, AgentEvents.failed(state.conversationId(),
+            persistTerminal(sink, AgentEvents.failed(state.conversationId(),
                     state.assistantMessageId(), state.nextSequence(), state.traceId(), code,
                     clock.now()));
         }
-        return emitted;
     }
 
-    private Flux<AgentEvent> recoverUnexpected(ExecutionState state) {
+    private void recoverUnexpected(ExecutionState state, Sinks.Many<AgentEvent> sink) {
         try {
-            return Flux.fromIterable(failTurn(state, "AGENT_EXECUTION_FAILED"));
+            failTurn(state, "AGENT_EXECUTION_FAILED", sink);
         } catch (RuntimeException persistenceFailure) {
-            return Flux.error(AgentApplicationException.serviceUnavailable(
+            sink.tryEmitError(AgentApplicationException.serviceUnavailable(
                     "AGENT_PERSISTENCE_FAILED"));
         }
     }
 
-    private void persist(List<AgentEvent> target, AgentEvent event, ExecutionState state) {
+    private void persist(Sinks.Many<AgentEvent> sink, AgentEvent event, ExecutionState state) {
         if (state.terminated()) {
             return;
         }
         events.append(event);
-        target.add(event);
+        sink.emitNext(event, Sinks.EmitFailureHandler.busyLooping(Duration.ofMillis(100)));
     }
 
-    private void persistTerminal(List<AgentEvent> target, AgentEvent event) {
+    private void persistTerminal(Sinks.Many<AgentEvent> sink, AgentEvent event) {
         events.append(event);
-        target.add(event);
+        sink.emitNext(event, Sinks.EmitFailureHandler.busyLooping(Duration.ofMillis(100)));
     }
 
     private static int nullableToken(Integer tokenCount) {

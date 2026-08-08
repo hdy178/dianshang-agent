@@ -90,8 +90,61 @@ public final class AgentResponseAssembler {
         return action.containsKey("pendingActionId") ? Map.of("action", action) : Map.of();
     }
 
-    public String structuredContent() {
-        return "{}";
+    public TurnAccumulator newTurn() {
+        return new TurnAccumulator();
+    }
+
+    public final class TurnAccumulator {
+
+        private final java.util.ArrayList<Map<String, Object>> artifacts =
+                new java.util.ArrayList<>();
+        private final java.util.ArrayList<Map<String, Object>> actions =
+                new java.util.ArrayList<>();
+
+        public void record(String toolName, String result) {
+            Map<String, Object> artifact = structuredArtifactData(toolName, result);
+            if (!artifact.isEmpty()) artifacts.add(artifact);
+            Map<String, Object> action = actionData(toolName, result);
+            if (action.get("action") instanceof Map<?, ?> safeAction) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> typed = (Map<String, Object>) safeAction;
+                actions.add(Map.copyOf(typed));
+            }
+        }
+
+        public String structuredContent() {
+            ObjectNode root = json.createObjectNode();
+            root.put("schemaVersion", "v1");
+            root.set("artifacts", json.valueToTree(List.copyOf(artifacts)));
+            root.set("actions", json.valueToTree(List.copyOf(actions)));
+            try {
+                return json.writeValueAsString(root);
+            } catch (JsonProcessingException impossible) {
+                return "{\"schemaVersion\":\"v1\",\"artifacts\":[],\"actions\":[]}";
+            }
+        }
+    }
+
+    private Map<String, Object> structuredArtifactData(String toolName, String result) {
+        if (!"compareProducts".equals(toolName)) {
+            return artifactData(toolName, result);
+        }
+        JsonNode root = readObject(result);
+        List<Map<String, Object>> products = root.path("products").isArray()
+                ? safeProducts((ArrayNode) root.path("products")) : List.of();
+        List<Long> productIds = products.stream()
+                .map(product -> product.get("productId"))
+                .filter(Number.class::isInstance)
+                .map(Number.class::cast)
+                .map(Number::longValue)
+                .toList();
+        Map<String, Object> comparison = new LinkedHashMap<>();
+        comparison.put("productIds", productIds);
+        comparison.put("dimensions", safeTextList(root.path("dimensions"), 10, 64));
+        comparison.put("summary", "Comparison assembled from verified catalog data");
+        comparison.put("missingProductIds", safePositiveLongs(root.path("missingProductIds"), 8));
+        copyText(root, comparison, "observedAt", 80);
+        return Map.of("artifactType", "comparison", "comparison", Map.copyOf(comparison));
     }
 
     private String project(String value, Set<String> allowedFields) {
@@ -198,5 +251,30 @@ public final class AgentResponseAssembler {
                 && value.textValue().length() <= maxLength) {
             target.put(field, value.textValue());
         }
+    }
+
+    private static List<String> safeTextList(JsonNode value, int maxItems, int maxLength) {
+        if (!value.isArray()) return List.of();
+        java.util.ArrayList<String> safe = new java.util.ArrayList<>();
+        for (JsonNode item : value) {
+            if (safe.size() >= maxItems) break;
+            if (item.isTextual() && !item.textValue().isBlank()
+                    && item.textValue().length() <= maxLength) {
+                safe.add(item.textValue());
+            }
+        }
+        return List.copyOf(safe);
+    }
+
+    private static List<Long> safePositiveLongs(JsonNode value, int maxItems) {
+        if (!value.isArray()) return List.of();
+        java.util.ArrayList<Long> safe = new java.util.ArrayList<>();
+        for (JsonNode item : value) {
+            if (safe.size() >= maxItems) break;
+            if (item.isIntegralNumber() && item.canConvertToLong() && item.longValue() > 0) {
+                safe.add(item.longValue());
+            }
+        }
+        return List.copyOf(safe);
     }
 }

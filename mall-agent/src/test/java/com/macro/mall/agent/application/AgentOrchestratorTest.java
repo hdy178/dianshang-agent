@@ -102,7 +102,7 @@ class AgentOrchestratorTest {
 
     @Test
     void persistsOwnedUserAndPendingAssistantBeforeCallingModel() {
-        when(chatModel.call(any(Prompt.class))).thenReturn(text("done"));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(text("done")));
 
         StepVerifier.create(orchestrator.stream(command()))
                 .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_STARTED)
@@ -113,7 +113,7 @@ class AgentOrchestratorTest {
         InOrder order = inOrder(conversations, messages, chatModel);
         order.verify(conversations).findOwned(7L, 42L);
         order.verify(messages, times(2)).append(any());
-        order.verify(chatModel).call(any(Prompt.class));
+        order.verify(chatModel).stream(any(Prompt.class));
         verify(messages).completeAssistant(anyLong(), org.mockito.ArgumentMatchers.eq("done"),
                 anyString(), anyInt(), anyInt(), anyLong(), anyLong());
     }
@@ -131,12 +131,12 @@ class AgentOrchestratorTest {
                 .verify();
 
         verify(messages, never()).append(any());
-        verify(chatModel, never()).call(any(Prompt.class));
+        verify(chatModel, never()).stream(any(Prompt.class));
     }
 
     @Test
     void disablesInternalExecutionAndUsesCallbacksCreatedForAuthenticatedTurn() {
-        when(chatModel.call(any(Prompt.class))).thenReturn(text("done"));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(text("done")));
 
         StepVerifier.create(orchestrator.stream(command())).thenConsumeWhile(event -> true).verifyComplete();
 
@@ -144,7 +144,7 @@ class AgentOrchestratorTest {
         verify(toolFactory).create(context.capture());
         assertThat(context.getValue().memberId()).isEqualTo(42L);
         ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
-        verify(chatModel).call(prompt.capture());
+        verify(chatModel).stream(prompt.capture());
         assertThat(prompt.getValue().getOptions()).isInstanceOf(ToolCallingChatOptions.class);
         ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getValue().getOptions();
         assertThat(options.getInternalToolExecutionEnabled()).isFalse();
@@ -155,7 +155,7 @@ class AgentOrchestratorTest {
     void executesFiveCallsButNeverExecutesTheSixth() {
         ToolCallback callback = callback("searchProducts", arguments -> "{\"products\":[]}");
         when(toolFactory.create(any())).thenReturn(new ToolCallback[] {callback});
-        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(6));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(toolCalls(6)));
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
@@ -174,7 +174,7 @@ class AgentOrchestratorTest {
                     throw new IllegalStateException("secret backend stack");
                 })
         });
-        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(toolCalls(1)));
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
@@ -203,7 +203,7 @@ class AgentOrchestratorTest {
                     return "{}";
                 })
         });
-        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(toolCalls(1)));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
                 () -> NOW, new AgentResponseAssembler(json), executionPool);
@@ -216,9 +216,9 @@ class AgentOrchestratorTest {
 
     @Test
     void turnTimeoutCompletesPendingAssistantAsFailed() {
-        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
             Thread.sleep(200);
-            return text("late");
+            return response(text("late"));
         });
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofMillis(20), Duration.ofSeconds(1)),
@@ -234,14 +234,14 @@ class AgentOrchestratorTest {
     @Test
     void turnTimeoutInterruptsModelAndNeverLateCompletesOrFailsTwice() throws Exception {
         CountDownLatch modelStarted = new CountDownLatch(1);
-        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
             modelStarted.countDown();
             try {
                 Thread.sleep(200);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
-            return text("late result");
+            return response(text("late result"));
         });
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofMillis(20), Duration.ofSeconds(1)),
@@ -267,11 +267,11 @@ class AgentOrchestratorTest {
         CountDownLatch modelInterrupted = new CountDownLatch(1);
         CountDownLatch releaseModel = new CountDownLatch(1);
         CountDownLatch modelExited = new CountDownLatch(1);
-        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
             modelStarted.countDown();
             awaitIgnoringInterrupt(releaseModel, modelInterrupted);
             modelExited.countDown();
-            return text("late ignored-interrupt result");
+            return response(text("late ignored-interrupt result"));
         });
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofMillis(40), Duration.ofSeconds(1)),
@@ -323,11 +323,11 @@ class AgentOrchestratorTest {
                 return "{\"pendingActionId\":77}";
             })};
         });
-        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(new ChatResponse(List.of(new Generation(
                 AssistantMessage.builder().content("").toolCalls(List.of(
                         new AssistantMessage.ToolCall("call-1", "function", "prepareAddToCart",
                                 "{\"productId\":10,\"skuId\":101,\"quantity\":2}")))
-                        .build()))));
+                        .build())))));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
                 () -> NOW, new AgentResponseAssembler(json), executionPool);
@@ -363,11 +363,11 @@ class AgentOrchestratorTest {
                 }
             })};
         });
-        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(new ChatResponse(List.of(new Generation(
                 AssistantMessage.builder().content("").toolCalls(List.of(
                         new AssistantMessage.ToolCall("call-1", "function", "prepareAddToCart",
                                 "{\"productId\":10,\"skuId\":101,\"quantity\":2}")))
-                        .build()))));
+                        .build())))));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
                 () -> NOW, new AgentResponseAssembler(json), executionPool);
@@ -417,11 +417,13 @@ class AgentOrchestratorTest {
                         + "\"quantity\":2,\"status\":\"PENDING\"}";
             })};
         });
-        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+        ChatResponse request = new ChatResponse(List.of(new Generation(
                 AssistantMessage.builder().content("").toolCalls(List.of(
                         new AssistantMessage.ToolCall("call-1", "function", "prepareAddToCart",
                                 "{\"productId\":10,\"skuId\":101,\"quantity\":2}")))
-                        .build()))), text("confirm when ready"));
+                        .build())));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                response(request), response(text("confirm when ready")));
         orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
                 toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
                 () -> NOW, new AgentResponseAssembler(json), executionPool);
@@ -438,10 +440,10 @@ class AgentOrchestratorTest {
     void clientCancellationDoesNotAbandonAnAlreadyStartedReadOnlyTurn() throws Exception {
         CountDownLatch modelStarted = new CountDownLatch(1);
         CountDownLatch allowModelToFinish = new CountDownLatch(1);
-        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
             modelStarted.countDown();
             allowModelToFinish.await(1, TimeUnit.SECONDS);
-            return text("done after disconnect");
+            return response(text("done after disconnect"));
         });
 
         Disposable subscription = orchestrator.stream(command()).subscribe();
@@ -456,14 +458,14 @@ class AgentOrchestratorTest {
 
     @Test
     void repeatedSubscribersObserveOneServerOwnedExecution() {
-        when(chatModel.call(any(Prompt.class))).thenReturn(text("done"));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(text("done")));
         Flux<AgentEvent> stream = orchestrator.stream(command());
 
         List<AgentEvent> first = stream.collectList().block();
         List<AgentEvent> replayed = stream.collectList().block();
 
         assertThat(replayed).isEqualTo(first);
-        verify(chatModel, times(1)).call(any(Prompt.class));
+        verify(chatModel, times(1)).stream(any(Prompt.class));
         verify(messages, times(2)).append(any());
         verify(messages, times(1)).completeAssistant(anyLong(), anyString(), anyString(), anyInt(),
                 anyInt(), anyLong(), anyLong());
@@ -490,7 +492,7 @@ class AgentOrchestratorTest {
 
             assertThat(result).isNotNull();
             assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("AGENT_BUSY");
-            verify(chatModel, never()).call(any(Prompt.class));
+            verify(chatModel, never()).stream(any(Prompt.class));
             verify(messages, times(1)).failAssistant(anyLong(), anyString(),
                     org.mockito.ArgumentMatchers.eq("AGENT_BUSY"), anyLong());
         } finally {
@@ -508,7 +510,7 @@ class AgentOrchestratorTest {
         ChatResponse response = new ChatResponse(
                 List.of(new Generation(new AssistantMessage("done"))),
                 ChatResponseMetadata.builder().usage(new DefaultUsage(12, 8, 20)).build());
-        when(chatModel.call(any(Prompt.class))).thenReturn(response);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(response));
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
@@ -528,7 +530,8 @@ class AgentOrchestratorTest {
 
     @Test
     void everyEventIsPersistedBeforeItIsEmittedAndSequencesAreStrictlyIncreasing() {
-        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1), text("done"));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                response(toolCalls(1)), response(text("done")));
 
         AtomicLong previous = new AtomicLong(0L);
         StepVerifier.create(orchestrator.stream(command()))
@@ -547,6 +550,7 @@ class AgentOrchestratorTest {
 
         StepVerifier.create(orchestrator.stream(command()))
                 .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_STARTED)
+                .thenAwait(Duration.ofMillis(20))
                 .then(() -> model.tryEmitNext(text("hel")))
                 .expectNextMatches(event -> event.type() == AgentEventType.TEXT_DELTA
                         && "hel".equals(event.data().get("delta")))
@@ -559,9 +563,8 @@ class AgentOrchestratorTest {
 
         verify(messages).completeAssistant(anyLong(),
                 org.mockito.ArgumentMatchers.eq("hello"), anyString(), anyInt(), anyInt(),
-                org.mockito.ArgumentMatchers.longThat(firstTokenMs -> firstTokenMs >= 0L),
+                org.mockito.ArgumentMatchers.longThat(firstTokenMs -> firstTokenMs > 0L),
                 anyLong());
-        verify(chatModel, never()).call(any(Prompt.class));
     }
 
     @Test
@@ -630,7 +633,8 @@ class AgentOrchestratorTest {
                                                 + "\"memberId\":999,\"apiKey\":\"hidden\","
                                                 + "\"page\":0,\"pageSize\":20}")))
                         .build())));
-        when(chatModel.call(any(Prompt.class))).thenReturn(toolRequest, text("done"));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                response(toolRequest), response(text("done")));
 
         orchestrator.stream(command()).collectList().block();
 
@@ -642,10 +646,10 @@ class AgentOrchestratorTest {
 
     @Test
     void rejectsToolsOutsideThePerTurnWhitelistBeforeAuditOrExecution() {
-        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(new ChatResponse(List.of(new Generation(
                 AssistantMessage.builder().content("").toolCalls(List.of(
                         new AssistantMessage.ToolCall("call-1", "function", "deleteCart",
-                                "{}"))).build()))));
+                                "{}"))).build())))));
 
         List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
@@ -659,12 +663,13 @@ class AgentOrchestratorTest {
                 callback("searchProducts", arguments ->
                         "{\"products\":[],\"reasoning\":\"private\",\"apiKey\":\"hidden\"}")
         });
-        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1), text("done"));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(
+                response(toolCalls(1)), response(text("done")));
 
         orchestrator.stream(command()).collectList().block();
 
         ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
-        verify(chatModel, times(2)).call(prompts.capture());
+        verify(chatModel, times(2)).stream(prompts.capture());
         ToolResponseMessage response = prompts.getAllValues().get(1).getInstructions().stream()
                 .filter(ToolResponseMessage.class::isInstance)
                 .map(ToolResponseMessage.class::cast)
@@ -692,6 +697,10 @@ class AgentOrchestratorTest {
 
     private static ChatResponse text(String content) {
         return new ChatResponse(List.of(new Generation(new AssistantMessage(content))));
+    }
+
+    private static Flux<ChatResponse> response(ChatResponse response) {
+        return Flux.just(response);
     }
 
     private static ChatResponse toolCalls(int count) {

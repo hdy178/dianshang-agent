@@ -14,14 +14,26 @@ import org.springframework.web.bind.support.WebExchangeBindException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.server.ServerWebInputException;
 
-@RestControllerAdvice
+@RestControllerAdvice(assignableTypes = {
+        AgentActionController.class,
+        AgentConversationController.class,
+        AgentFeedbackController.class,
+        AgentPreferenceController.class
+})
 public class AgentExceptionHandler {
 
     @ExceptionHandler(AgentApplicationException.class)
     public ResponseEntity<AgentErrorResponse> application(AgentApplicationException error) {
         return response(error.status(), error.code(), safeMessage(error.status()));
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<AgentErrorResponse> authentication(AuthenticationException ignored) {
+        return response(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_REQUIRED",
+                "Authentication is required");
     }
 
     @ExceptionHandler({WebExchangeBindException.class, ConstraintViolationException.class,

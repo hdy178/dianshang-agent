@@ -61,6 +61,18 @@ class JdbcAgentRepositoryTest {
         jdbc.sql("DELETE FROM ai_message").update();
         jdbc.sql("DELETE FROM ai_pending_action").update();
         jdbc.sql("DELETE FROM ai_conversation").update();
+        jdbc.sql("""
+                INSERT INTO ai_conversation
+                    (id, member_id, title, status, model_mode, last_active_at,
+                     created_at, updated_at, version)
+                VALUES (1, 42, 'fixture', 'ACTIVE', 'SPRING_AI', :now, :now, :now, 0)
+                """).param("now", java.sql.Timestamp.from(NOW)).update();
+        jdbc.sql("""
+                INSERT INTO ai_message
+                    (id, conversation_id, role, content_text, created_at)
+                VALUES (7, 1, 'ASSISTANT', '', :now),
+                       (8, 1, 'ASSISTANT', '', :now)
+                """).param("now", java.sql.Timestamp.from(NOW)).update();
     }
 
     @Test
