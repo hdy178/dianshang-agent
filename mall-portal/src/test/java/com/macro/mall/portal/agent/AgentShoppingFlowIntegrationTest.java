@@ -37,6 +37,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest(classes = {MallPortalApplication.class,
@@ -71,6 +72,7 @@ class AgentShoppingFlowIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired StrictShoppingFixtureChatModel fixtureModel;
     @Autowired AgentExecutionPool executionPool;
+    @Autowired Environment environment;
 
     private HttpClient http;
 
@@ -122,6 +124,8 @@ class AgentShoppingFlowIntegrationTest {
         assertThat(live).extracting(SseEvent::id).isSorted().doesNotHaveDuplicates();
         assertThat(live).filteredOn(event -> "message.failed".equals(event.event())).isEmpty();
         assertThat(live).filteredOn(event -> "message.completed".equals(event.event())).hasSize(1);
+        assertThat(only(live, "message.delta").data().path("delta").asText())
+                .contains("已完成商品检索", "ThinkBook 14+ 2026", "请确认后加入购物车");
 
         List<String> startedTools = live.stream()
                 .filter(event -> "tool.started".equals(event.event()))
@@ -131,13 +135,27 @@ class AgentShoppingFlowIntegrationTest {
                 .map(event -> event.data().path("toolName").asText()).toList();
         assertThat(startedTools).containsExactlyElementsOf(EXPECTED_TOOLS);
         assertThat(completedTools).containsExactlyElementsOf(EXPECTED_TOOLS);
+        List<ToolAudit> audits = jdbc.query("SELECT tool_name,arguments_json,result_summary_json "
+                        + "FROM ai_tool_call ORDER BY id",
+                (result, row) -> new ToolAudit(result.getString(1), result.getString(2),
+                        result.getString(3)));
+        assertThat(audits).extracting(ToolAudit::name).containsExactlyElementsOf(EXPECTED_TOOLS);
+        for (int index = 0; index < audits.size(); index++) {
+            JsonNode arguments = json.readTree(audits.get(index).arguments());
+            assertThat(arguments).isEqualTo(fixtureModel.expectedToolArguments().get(index));
+            assertProtocolSafe(arguments);
+            assertProtocolSafe(json.readTree(audits.get(index).result()));
+        }
+        assertThat(jdbc.queryForObject("SELECT content_text FROM ai_message "
+                + "WHERE conversation_id=? AND role='USER'", String.class, conversationId))
+                .isEqualTo(REQUEST);
 
         List<SseEvent> productArtifacts = live.stream()
                 .filter(event -> "artifact.product-cards".equals(event.event())).toList();
         assertThat(productArtifacts).hasSize(2);
-        assertProductCards(productArtifacts.get(0).data().path("products"), Set.of(1001L));
+        assertProductCards(productArtifacts.get(0).data().path("products"), Set.of(1001L), true);
         assertProductCards(productArtifacts.get(1).data().path("products"),
-                Set.of(1001L, 1002L, 1003L));
+                Set.of(1001L, 1002L, 1003L), false);
 
         assertThat(live).withFailMessage("compare tool result was %s",
                 fixtureModel.observedToolResults().get(3))
@@ -218,6 +236,7 @@ class AgentShoppingFlowIntegrationTest {
                 "dashscope.aliyuncs.com", "communications link failure", "redisconnectionfailure",
                 "mongosocketopenexception", "amqpconnectexception", "localhost:3306",
                 "localhost:6379", "localhost:27017", "localhost:5672");
+        assertThat(environment.getProperty("spring.ai.openai.api-key")).isNull();
         executionPool.close();
         long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
         while (hasAgentWorkers() && System.nanoTime() < deadline) {
@@ -295,7 +314,8 @@ class AgentShoppingFlowIntegrationTest {
         assertThat(root.path("data").isMissingNode()).isFalse();
     }
 
-    private static void assertProductCards(JsonNode products, Set<Long> expectedIds) {
+    private static void assertProductCards(JsonNode products, Set<Long> expectedIds,
+                                           boolean pricesExpected) {
         assertThat(products.isArray()).isTrue();
         assertThat(products.findValues("productId").stream().map(JsonNode::longValue))
                 .containsExactlyInAnyOrderElementsOf(expectedIds);
@@ -304,7 +324,9 @@ class AgentShoppingFlowIntegrationTest {
             assertThat(id).isIn(1001L, 1002L, 1003L);
             if (id == 1001L) {
                 assertThat(product.path("name").asText()).isEqualTo("ThinkBook 14+ 2026");
-                assertThat(product.path("price").decimalValue()).isEqualByComparingTo("6899");
+                if (pricesExpected) {
+                    assertThat(product.path("price").decimalValue()).isEqualByComparingTo("6899");
+                }
             }
             assertProtocolSafe(product);
         });
@@ -356,6 +378,8 @@ class AgentShoppingFlowIntegrationTest {
     record SseEvent(long id, String event, JsonNode data) { }
 
     record SseResponse(int status, List<SseEvent> events) { }
+
+    record ToolAudit(String name, String arguments, String result) { }
 
     @TestConfiguration(proxyBeanMethods = false)
     static class FixtureConfiguration {

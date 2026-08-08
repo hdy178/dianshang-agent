@@ -70,6 +70,14 @@ final class StrictShoppingFixtureChatModel implements ChatModel {
         }
     }
 
+    List<JsonNode> expectedToolArguments() {
+        List<JsonNode> arguments = new ArrayList<>();
+        for (int index = 0; index < 5; index++) {
+            arguments.add(fixture.path("turns").get(index).path("arguments").deepCopy());
+        }
+        return List.copyOf(arguments);
+    }
+
     @Override
     public ChatResponse call(Prompt prompt) {
         return stream(prompt).blockFirst();
