@@ -130,7 +130,9 @@ class AgentEventTest {
         AgentEvent event = eventWith(Map.of("products", List.of()));
 
         assertThat(event.data()).containsExactly(Map.entry("products", List.of()));
-        assertThatThrownBy(() -> ((List<Object>) event.data().get("products")).add(Map.of()))
+        @SuppressWarnings("unchecked")
+        List<Object> products = (List<Object>) event.data().get("products");
+        assertThatThrownBy(() -> products.add(Map.of()))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
