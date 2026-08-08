@@ -10,4 +10,11 @@
 
 ## GREEN checkpoint
 
+- `MallPortalApplicationTests` explicitly activates `local`, verifies the `local,agent-mock` profile group, opens a real H2 connection, and asserts its JDBC URL is in-memory H2.
+- `PortalProductDaoTests` is tagged `external-integration`, explicitly uses `dev,agent-mock`, provides a test-scoped `ChatModel`, and is enabled only when `MALL_EXTERNAL_DB_TESTS` matches `true` case-insensitively.
+- The module README documents the external schema/fixture prerequisites, opt-in command, and credential hygiene without embedding a password.
+- Focused command (same target as RED): Portal tests run `2`, failures `0`, errors `0`, skipped `1`; build succeeded. The application smoke test ran against H2, and the opt-in DAO test was skipped before a second Spring context was created.
+
+## Full verification
+
 Pending.
