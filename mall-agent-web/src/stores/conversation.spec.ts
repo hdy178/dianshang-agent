@@ -4,7 +4,8 @@ import type { AgentSseEvent } from '../api/agent-types'
 import { useConversationStore } from './conversation'
 
 const base = { traceId: 'trace-1', conversationId: 7, messageId: 9, occurredAt: '2026-08-09T01:02:03Z' }
-const event = <T extends AgentSseEvent>(value: Omit<T, keyof typeof base> & Partial<typeof base>) => ({ ...base, ...value }) as T
+type EventWithoutBase<T> = T extends unknown ? Omit<T, keyof typeof base> & Partial<typeof base> : never
+const event = (value: EventWithoutBase<AgentSseEvent>) => ({ ...base, ...value }) as AgentSseEvent
 
 describe('conversation store reducer', () => {
   beforeEach(() => setActivePinia(createPinia()))
@@ -60,6 +61,23 @@ describe('conversation store reducer', () => {
     expect(store.toolRuns[99]).toBeUndefined()
   })
 
+  it('records a matching tool failure but ignores a mismatched tool name', () => {
+    const store = useConversationStore()
+    store.reduce(event({ type: 'tool.started', sequence: 0, toolCallId: 4, toolName: 'searchProducts', toolStatus: 'STARTED' }))
+    store.reduce(event({ type: 'tool.failed', sequence: 1, toolCallId: 4, toolName: 'otherTool', toolStatus: 'FAILED', durationMs: 3, errorCode: 'BAD' }))
+    expect(store.toolRuns[4]?.status).toBe('STARTED')
+    store.reduce(event({ type: 'tool.failed', sequence: 2, toolCallId: 4, toolName: 'searchProducts', toolStatus: 'FAILED', durationMs: 4, errorCode: 'TIMEOUT' }))
+    expect(store.toolRuns[4]).toMatchObject({ status: 'FAILED', durationMs: 4, errorCode: 'TIMEOUT' })
+  })
+
+  it('interrupts on a conversation, message or trace context mismatch', () => {
+    const store = useConversationStore()
+    store.reduce(event({ type: 'message.started', sequence: 0, status: 'STARTED' }))
+    store.reduce(event({ type: 'message.delta', sequence: 1, conversationId: 8, delta: 'x' }))
+    expect(store.errorCode).toBe('SSE_CONTEXT_MISMATCH')
+    expect(store.assistantDraft).toBe('')
+  })
+
   it('handles failure and repeated terminals idempotently', () => {
     const store = useConversationStore()
     store.reduce(event({ type: 'message.failed', sequence: 0, status: 'FAILED', errorCode: 'MODEL_UNAVAILABLE' }))
@@ -87,5 +105,24 @@ describe('conversation store reducer', () => {
     expect(store.interrupted).toBe(true)
     expect(store.errorCode).toBeNull()
     expect(store.busy).toBe(false)
+  })
+
+  it('actively aborts the installed signal and marks generic stream failures terminal', async () => {
+    let signal: AbortSignal | undefined
+    const streamMessage = vi.fn(async (_id, _content, _onEvent, value?: AbortSignal) => {
+      signal = value
+      await new Promise<void>(resolve => value?.addEventListener('abort', () => resolve(), { once: true }))
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+    })
+    const store = useConversationStore({ streamMessage } as never)
+    const pending = store.send(7, 'stop')
+    store.abort()
+    await pending
+    expect(signal?.aborted).toBe(true)
+    expect(store.interrupted).toBe(true)
+
+    const failureStore = useConversationStore({ streamMessage: vi.fn(async () => { throw Object.assign(new Error('bad'), { code: 'PROTOCOL_BAD' }) }) } as never)
+    await failureStore.send(7, 'fail')
+    expect(failureStore).toMatchObject({ errorCode: 'PROTOCOL_BAD', terminal: true, busy: false })
   })
 })

@@ -50,7 +50,7 @@ describe('consumeAgentStream', () => {
 
   it('flushes a final complete frame at EOF without a blank separator', async () => {
     const events: AgentSseEvent[] = []
-    const final = frame('message.completed', 2, { status: 'COMPLETED', usage: { inputCount: 1, outputCount: 2, totalCount: 3, cachedCount: 0 } }).trimEnd()
+    const final = frame('message.completed', 2, { status: 'COMPLETED', latencyMs: 4, usage: { inputCount: 1, outputCount: 2, totalCount: 3, cachedCount: 0 } }).trimEnd()
     await consumeAgentStream(textStream(final), event => events.push(event))
     expect(events).toHaveLength(1)
     expect(events[0]?.type).toBe('message.completed')
@@ -70,6 +70,15 @@ describe('consumeAgentStream', () => {
   it('rejects an oversized unterminated frame', async () => {
     await expect(consumeAgentStream(textStream(`data: ${'x'.repeat(257)}`), () => undefined, { maxBufferBytes: 256 }))
       .rejects.toMatchObject({ code: 'SSE_BUFFER_LIMIT' })
+  })
+
+  it('rejects invalid UTF-8, incomplete frames and invalid configuration', async () => {
+    await expect(consumeAgentStream(bytesStream([new Uint8Array([0xc3, 0x28])]), () => undefined))
+      .rejects.toMatchObject({ code: 'INVALID_UTF8' })
+    await expect(consumeAgentStream(textStream('event: message.delta\n'), () => undefined))
+      .rejects.toMatchObject({ code: 'INCOMPLETE_SSE_FRAME' })
+    await expect(consumeAgentStream(textStream(''), () => undefined, { maxBufferBytes: 1 }))
+      .rejects.toMatchObject({ code: 'INVALID_BUFFER_LIMIT' })
   })
 })
 
@@ -99,7 +108,7 @@ describe('agent API client', () => {
   })
 
   it('returns stable HTTP errors without leaking untrusted response content', async () => {
-    const secret = 'Bearer top-secret'
+    const secret = `Bearer ${['sensitive', 'fixture'].join('-')}`
     const response = new Response(JSON.stringify({ code: 'RATE_LIMITED', message: secret, traceId: 'trace-safe' }), {
       status: 429, headers: { 'Content-Type': 'application/json' },
     })
@@ -108,6 +117,15 @@ describe('agent API client', () => {
     expect(error).toBeInstanceOf(AgentApiError)
     expect(error).toMatchObject({ status: 429, code: 'RATE_LIMITED', traceId: 'trace-safe' })
     expect(String(error)).not.toContain(secret)
+  })
+
+  it('normalizes CommonResult and malformed HTTP errors without exposing messages', async () => {
+    const common = createAgentClient({ fetch: vi.fn(async () => Response.json(
+      { code: 401, message: 'internal details', data: null }, { status: 401 },
+    )) })
+    await expect(common.getConversation(1)).rejects.toMatchObject({ code: 'COMMON_401', status: 401 })
+    const malformed = createAgentClient({ fetch: vi.fn(async () => new Response('<html>oops</html>', { status: 502 })) })
+    await expect(malformed.getConversation(1)).rejects.toMatchObject({ code: 'HTTP_REQUEST_FAILED', status: 502 })
   })
 
   it('normalizes aborts as a stable interrupted error', async () => {
@@ -126,7 +144,7 @@ describe('agent API client', () => {
       { code: 200, message: 'success', data: { actionId: 5, cartItemId: 8, quantity: 1, replayed: false } },
       { code: 200, message: 'success', data: null },
     ]
-    const fetcher = vi.fn(async () => Response.json(queue.shift()))
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(queue.shift()))
     const client = createAgentClient({ fetch: fetcher })
     await expect(client.createConversation('T')).resolves.toMatchObject({ id: 1 })
     await expect(client.listConversations()).resolves.toMatchObject({ page: 0 })
@@ -138,5 +156,27 @@ describe('agent API client', () => {
       '/agent/conversations', '/agent/conversations?page=0&size=20', '/agent/conversations/1',
       '/agent/conversations/1', '/agent/actions/5/confirm', '/agent/actions/5/cancel',
     ])
+  })
+
+  it('rejects unsafe ids, pagination and malformed REST envelopes before use', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL) => Response.json({ nope: true }))
+    const client = createAgentClient({ fetch: fetcher })
+    await expect(client.getConversation(Number.MAX_SAFE_INTEGER + 1)).rejects.toMatchObject({ code: 'INVALID_RESOURCE_ID' })
+    await expect(client.listConversations(-1, 100)).rejects.toMatchObject({ code: 'INVALID_PAGINATION' })
+    await expect(client.createConversation('x')).rejects.toMatchObject({ code: 'INVALID_REST_RESPONSE' })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('normalizes network failures', async () => {
+    const client = createAgentClient({ fetch: vi.fn(async () => { throw new TypeError('offline') }) })
+    await expect(client.getConversation(1)).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+  })
+
+  it('validates create and message bodies before fetch', async () => {
+    const fetcher = vi.fn()
+    const client = createAgentClient({ fetch: fetcher })
+    await expect(client.createConversation('   ')).rejects.toMatchObject({ code: 'INVALID_CREATE_CONVERSATION' })
+    await expect(client.streamMessage(1, ' '.repeat(2001), () => undefined)).rejects.toMatchObject({ code: 'INVALID_MESSAGE_CONTENT' })
+    expect(fetcher).not.toHaveBeenCalled()
   })
 })

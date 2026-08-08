@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",
+    "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^4.0.0",
     "@vue/test-utils": "^2.4.0",
     "@vue/tsconfig": "^0.8.0",
