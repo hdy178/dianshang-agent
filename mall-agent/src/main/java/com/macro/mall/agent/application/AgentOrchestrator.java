@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -98,6 +99,7 @@ public class AgentOrchestrator {
                     .timeout(properties.turnTimeout())
                     .onErrorResume(TimeoutException.class, failure -> {
                         state.requestTurnCancellation();
+                        state.cancelCurrentDependency(CANCELLATION_JOIN_BUDGET);
                         state.awaitExecutionFinished(CANCELLATION_JOIN_BUDGET);
                         return Mono.just(failTurn(state, "TURN_TIMEOUT"));
                     });
@@ -245,8 +247,14 @@ public class AgentOrchestrator {
         } catch (RejectedExecutionException rejected) {
             return new ModelResult(null, "AGENT_BUSY");
         }
+        boolean registered = state.registerDependency(execution);
         try {
-            execution.await();
+            if (!registered) {
+                boolean joined = state.cancelDependency(execution,
+                        CANCELLATION_JOIN_BUDGET);
+                return cancelledModelResult(joined);
+            }
+            execution.awaitOutcome();
             Throwable failure = execution.failure();
             if (failure == null) {
                 return new ModelResult(execution.result(), null);
@@ -255,12 +263,20 @@ public class AgentOrchestrator {
                     ? "MODEL_TIMEOUT" : "MODEL_CALL_FAILED");
         } catch (InterruptedException interrupted) {
             state.requestTurnCancellation();
-            execution.cancel();
-            boolean joined = awaitCancellation(execution);
+            boolean joined = state.cancelDependency(execution, CANCELLATION_JOIN_BUDGET);
             Thread.currentThread().interrupt();
-            return new ModelResult(null,
-                    joined ? "MODEL_TIMEOUT" : "MODEL_CANCELLATION_PENDING");
+            return cancelledModelResult(joined);
+        } catch (CancellationException cancelled) {
+            return cancelledModelResult(state.cancelDependency(execution,
+                    CANCELLATION_JOIN_BUDGET));
+        } finally {
+            state.clearDependency(execution);
         }
+    }
+
+    private ModelResult cancelledModelResult(boolean joined) {
+        return new ModelResult(null,
+                joined ? "MODEL_TIMEOUT" : "MODEL_CANCELLATION_PENDING");
     }
 
     private ToolResult executeTool(ToolCallback callback, String arguments,
@@ -273,13 +289,17 @@ public class AgentOrchestrator {
         } catch (RejectedExecutionException rejected) {
             return new ToolResult(null, "AGENT_BUSY", elapsedMillis(startedNanos));
         }
+        boolean registered = state.registerDependency(execution);
         try {
-            if (execution.await(properties.toolTimeout())) {
+            if (!registered) {
+                return cancelledToolResult(state.cancelDependency(execution,
+                        CANCELLATION_JOIN_BUDGET), startedNanos);
+            }
+            if (execution.awaitOutcome(properties.toolTimeout())) {
                 return completedToolResult(execution.result(), execution.failure(), startedNanos);
             }
             state.requestToolCancellation();
-            execution.cancel();
-            boolean joined = execution.await(CANCELLATION_JOIN_BUDGET);
+            boolean joined = state.cancelDependency(execution, CANCELLATION_JOIN_BUDGET);
             if (!joined) {
                 return new ToolResult(null, "TOOL_CANCELLATION_PENDING",
                         elapsedMillis(startedNanos));
@@ -293,22 +313,21 @@ public class AgentOrchestrator {
             return new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis());
         } catch (InterruptedException interrupted) {
             state.requestTurnCancellation();
-            execution.cancel();
-            boolean joined = awaitCancellation(execution);
+            boolean joined = state.cancelDependency(execution, CANCELLATION_JOIN_BUDGET);
             Thread.currentThread().interrupt();
-            return new ToolResult(null,
-                    joined ? "TOOL_TIMEOUT" : "TOOL_CANCELLATION_PENDING",
-                    elapsedMillis(startedNanos));
+            return cancelledToolResult(joined, startedNanos);
+        } catch (CancellationException cancelled) {
+            return cancelledToolResult(state.cancelDependency(execution,
+                    CANCELLATION_JOIN_BUDGET), startedNanos);
+        } finally {
+            state.clearDependency(execution);
         }
     }
 
-    private boolean awaitCancellation(AgentExecutionPool.Execution<?> execution) {
-        try {
-            return execution.await(CANCELLATION_JOIN_BUDGET);
-        } catch (InterruptedException repeatedInterrupt) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
+    private ToolResult cancelledToolResult(boolean joined, long startedNanos) {
+        return new ToolResult(null,
+                joined ? "TOOL_TIMEOUT" : "TOOL_CANCELLATION_PENDING",
+                elapsedMillis(startedNanos));
     }
 
     private ToolResult completedToolResult(String result, Throwable failure,

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Mutable state owned by one subscription to one agent turn. */
 public final class ExecutionState {
@@ -18,6 +19,8 @@ public final class ExecutionState {
     private final AtomicBoolean toolCancellationRequested = new AtomicBoolean();
     private final AtomicBoolean turnCancellationRequested = new AtomicBoolean();
     private final AtomicBoolean executionClaimed = new AtomicBoolean();
+    private final AtomicReference<AgentExecutionPool.Execution<?>> currentDependency =
+            new AtomicReference<>();
     private final AtomicLong sideEffectEpoch = new AtomicLong();
     private final CountDownLatch executionFinished = new CountDownLatch(1);
     private long sequence;
@@ -93,6 +96,48 @@ public final class ExecutionState {
         turnCancellationRequested.set(true);
         if (executionClaimed.compareAndSet(false, true)) {
             executionFinished.countDown();
+        }
+    }
+
+    public boolean registerDependency(AgentExecutionPool.Execution<?> dependency) {
+        if (dependency == null) {
+            throw new IllegalArgumentException("Dependency execution is required");
+        }
+        if (!currentDependency.compareAndSet(null, dependency)) {
+            throw new IllegalStateException("A dependency execution is already registered");
+        }
+        if (terminated() || turnCancellationRequested()) {
+            dependency.cancel();
+            return false;
+        }
+        return true;
+    }
+
+    public void clearDependency(AgentExecutionPool.Execution<?> dependency) {
+        currentDependency.compareAndSet(dependency, null);
+    }
+
+    public boolean cancelCurrentDependency(Duration joinTimeout) {
+        AgentExecutionPool.Execution<?> dependency = currentDependency.get();
+        return dependency == null || cancelDependency(dependency, joinTimeout);
+    }
+
+    public boolean cancelDependency(AgentExecutionPool.Execution<?> dependency,
+                                    Duration joinTimeout) {
+        if (dependency == null || joinTimeout == null || joinTimeout.isNegative()) {
+            throw new IllegalArgumentException("Invalid dependency cancellation request");
+        }
+        dependency.cancel();
+        try {
+            boolean completed = dependency.await(joinTimeout);
+            if (!completed) {
+                dependency.markAbandoned();
+            }
+            return completed;
+        } catch (InterruptedException interrupted) {
+            dependency.markAbandoned();
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

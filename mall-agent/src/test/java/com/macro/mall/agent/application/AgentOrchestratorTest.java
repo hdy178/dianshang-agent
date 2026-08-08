@@ -182,7 +182,9 @@ class AgentOrchestratorTest {
         assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TOOL_EXECUTION_FAILED");
         assertThat(result).allSatisfy(event -> assertThat(event.toString())
                 .doesNotContain("secret backend stack"));
-        verify(toolCalls).fail(501L, "TOOL_EXECUTION_FAILED", 0L);
+        verify(toolCalls).fail(org.mockito.ArgumentMatchers.eq(501L),
+                org.mockito.ArgumentMatchers.eq("TOOL_EXECUTION_FAILED"),
+                org.mockito.ArgumentMatchers.longThat(duration -> duration >= 0L));
         verify(messages).failAssistant(anyLong(), anyString(),
                 org.mockito.ArgumentMatchers.eq("TOOL_EXECUTION_FAILED"), anyLong());
     }

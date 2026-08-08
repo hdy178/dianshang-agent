@@ -5,13 +5,16 @@ import java.time.Duration;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -72,6 +75,7 @@ public final class AgentExecutionPool implements AutoCloseable {
         private final Callable<T> operation;
         private final CountDownLatch actualCompletion = new CountDownLatch(1);
         private final AtomicBoolean executionClaimed = new AtomicBoolean();
+        private final AtomicBoolean abandoned = new AtomicBoolean();
         private final AtomicReference<T> result = new AtomicReference<>();
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private volatile Future<?> future;
@@ -111,6 +115,30 @@ public final class AgentExecutionPool implements AutoCloseable {
             actualCompletion.await();
         }
 
+        public void awaitOutcome() throws InterruptedException, CancellationException {
+            try {
+                future.get();
+            } catch (ExecutionException wrapperFailure) {
+                failure.compareAndSet(null, wrapperFailure.getCause());
+            }
+        }
+
+        public boolean awaitOutcome(Duration timeout)
+                throws InterruptedException, CancellationException {
+            if (timeout == null || timeout.isNegative()) {
+                throw new IllegalArgumentException("Invalid execution wait timeout");
+            }
+            try {
+                future.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+                return true;
+            } catch (TimeoutException timedOut) {
+                return false;
+            } catch (ExecutionException wrapperFailure) {
+                failure.compareAndSet(null, wrapperFailure.getCause());
+                return true;
+            }
+        }
+
         public boolean await(Duration timeout) throws InterruptedException {
             if (timeout == null || timeout.isNegative()) {
                 throw new IllegalArgumentException("Invalid execution wait timeout");
@@ -120,6 +148,14 @@ public final class AgentExecutionPool implements AutoCloseable {
 
         public boolean completed() {
             return actualCompletion.getCount() == 0;
+        }
+
+        public void markAbandoned() {
+            abandoned.set(true);
+        }
+
+        public boolean abandoned() {
+            return abandoned.get();
         }
 
         public T result() {

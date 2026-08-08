@@ -30,6 +30,7 @@ class ExecutionStateTest {
             assertThat(state.cancelCurrentDependency(Duration.ofMillis(20))).isFalse();
 
             assertThat(interrupted.await(1, TimeUnit.SECONDS)).isTrue();
+            assertThat(dependency.abandoned()).isTrue();
         } finally {
             release.countDown();
             assertThat(dependency.await(Duration.ofSeconds(1))).isTrue();
@@ -62,6 +63,40 @@ class ExecutionStateTest {
             release.countDown();
             assertThat(dependency.await(Duration.ofSeconds(1))).isTrue();
             state.clearDependency(dependency);
+            pool.close();
+        }
+    }
+
+    @Test
+    void staleCompletionCannotClearTheNextDependencyHandle() throws Exception {
+        AgentExecutionPool pool = new AgentExecutionPool(1, 1);
+        CountDownLatch secondStarted = new CountDownLatch(1);
+        CountDownLatch secondInterrupted = new CountDownLatch(1);
+        CountDownLatch releaseSecond = new CountDownLatch(1);
+        ExecutionState state = state();
+        AgentExecutionPool.Execution<Void> first = pool.submit(() -> null);
+        assertThat(first.await(Duration.ofSeconds(1))).isTrue();
+        assertThat(state.registerDependency(first)).isTrue();
+        state.clearDependency(first);
+        AgentExecutionPool.Execution<Void> second = pool.submit(() -> {
+            secondStarted.countDown();
+            awaitIgnoringInterrupt(releaseSecond, secondInterrupted);
+            return null;
+        });
+
+        try {
+            assertThat(secondStarted.await(1, TimeUnit.SECONDS)).isTrue();
+            assertThat(state.registerDependency(second)).isTrue();
+
+            state.clearDependency(first);
+            state.requestTurnCancellation();
+            assertThat(state.cancelCurrentDependency(Duration.ofMillis(20))).isFalse();
+
+            assertThat(secondInterrupted.await(1, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            releaseSecond.countDown();
+            assertThat(second.await(Duration.ofSeconds(1))).isTrue();
+            state.clearDependency(second);
             pool.close();
         }
     }
