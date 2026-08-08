@@ -1,0 +1,171 @@
+package com.macro.mall.portal.agent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.macro.mall.agent.api.AgentConversationController;
+import com.macro.mall.agent.api.AgentExceptionHandler;
+import com.macro.mall.agent.application.AgentOrchestrator;
+import com.macro.mall.agent.domain.port.AgentEventRepository;
+import com.macro.mall.agent.domain.port.AgentFeedbackRepository;
+import com.macro.mall.agent.domain.port.AgentMessageRepository;
+import com.macro.mall.agent.domain.port.AgentToolCallRepository;
+import com.macro.mall.agent.domain.port.CartPort;
+import com.macro.mall.agent.domain.port.ConversationRepository;
+import com.macro.mall.agent.domain.port.CurrentMemberPort;
+import com.macro.mall.agent.domain.port.MemberPreferencePort;
+import com.macro.mall.agent.domain.port.PendingActionRepository;
+import com.macro.mall.agent.domain.port.PreferenceCachePort;
+import com.macro.mall.agent.domain.port.ProductCatalogPort;
+import com.macro.mall.agent.domain.port.PromotionPort;
+import com.macro.mall.common.exception.ApiException;
+import com.macro.mall.portal.MallPortalApplication;
+import com.macro.mall.portal.service.UmsMemberService;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@SpringBootTest(classes = MallPortalApplication.class,
+        webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+        properties = {
+                "spring.profiles.active=test,agent-mock",
+                "spring.ai.model.chat=none",
+                "mall.agent.mock-enabled=true",
+                "spring.datasource.url=" + AgentPortalHostSmokeTest.DATABASE_URL,
+                "spring.datasource.username=sa",
+                "spring.datasource.password=",
+                "spring.rabbitmq.listener.simple.auto-startup=false",
+                "spring.rabbitmq.listener.direct.auto-startup=false",
+                "spring.data.mongodb.repositories.type=none",
+                "spring.task.scheduling.enabled=false"
+        })
+@ContextConfiguration(initializers = AgentPortalHostSmokeTest.LegacySchemaInitializer.class)
+@AutoConfigureMockMvc
+@Import(AgentPortalHostSmokeTest.LegacyFailureController.class)
+class AgentPortalHostSmokeTest {
+
+    static final String DATABASE_URL =
+            "jdbc:h2:mem:agent-portal-task1;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+
+    @Autowired
+    private ApplicationContext context;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private MockMvc mvc;
+
+    @MockitoBean
+    private ChatModel chatModel;
+
+    @MockitoBean
+    private UmsMemberService members;
+
+    @MockitoBean
+    private ProductCatalogPort productCatalog;
+
+    @MockitoBean
+    private PromotionPort promotions;
+
+    @MockitoBean
+    private MemberPreferencePort memberPreferences;
+
+    @MockitoBean
+    private CartPort cart;
+
+    @MockitoBean
+    private PreferenceCachePort preferenceCache;
+
+    @Test
+    void realPortalHostOwnsTheCompleteAgentRuntime() {
+        assertThat(context.getBean(AgentConversationController.class)).isNotNull();
+        assertThat(context.getBean(AgentOrchestrator.class)).isNotNull();
+        assertThat(context.getBean(AgentExceptionHandler.class)).isNotNull();
+
+        assertJdbcRepository(ConversationRepository.class);
+        assertJdbcRepository(AgentMessageRepository.class);
+        assertJdbcRepository(PendingActionRepository.class);
+        assertJdbcRepository(AgentToolCallRepository.class);
+        assertJdbcRepository(AgentEventRepository.class);
+        assertJdbcRepository(AgentFeedbackRepository.class);
+
+        Map<String, CurrentMemberPort> identityPorts =
+                context.getBeansOfType(CurrentMemberPort.class);
+        assertThat(identityPorts).hasSize(1);
+        assertThat(identityPorts.values().iterator().next())
+                .isInstanceOf(PortalCurrentMemberAdapter.class);
+    }
+
+    @Test
+    void agentFlywayBaselinesANonEmptyLegacySchemaAndRunsItsMigration() {
+        assertThat(count("SELECT COUNT(*) FROM legacy_order WHERE id = 41")).isOne();
+        assertThat(count("SELECT COUNT(*) FROM ai_conversation")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM flyway_agent_schema_history "
+                + "WHERE version = '1' AND success = TRUE")).isOne();
+    }
+
+    @Test
+    void agentAdviceDoesNotHandleLegacyControllers() throws Exception {
+        mvc.perform(get("/home/task1-legacy-failure"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(500))
+                .andExpect(jsonPath("$.message").value("legacy-handler"))
+                .andExpect(jsonPath("$.traceId").doesNotExist());
+    }
+
+    private <T> void assertJdbcRepository(Class<T> port) {
+        Map<String, T> beans = context.getBeansOfType(port);
+        assertThat(beans).hasSize(1);
+        assertThat(beans.values().iterator().next().getClass().getName())
+                .contains(".infrastructure.persistence.Jdbc");
+    }
+
+    private long count(String sql) {
+        return jdbc.queryForObject(sql, Long.class);
+    }
+
+    static final class LegacySchemaInitializer
+            implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+
+        @Override
+        public void initialize(ConfigurableApplicationContext applicationContext) {
+            try (Connection connection = DriverManager.getConnection(DATABASE_URL, "sa", "");
+                 Statement statement = connection.createStatement()) {
+                statement.execute("CREATE TABLE legacy_order (id BIGINT PRIMARY KEY)");
+                statement.execute("INSERT INTO legacy_order (id) VALUES (41)");
+            } catch (Exception exception) {
+                throw new IllegalStateException("Could not initialize the host smoke schema",
+                        exception);
+            }
+        }
+    }
+
+    @RestController
+    static final class LegacyFailureController {
+
+        @GetMapping("/home/task1-legacy-failure")
+        void fail() {
+            throw new ApiException("legacy-handler");
+        }
+    }
+}
