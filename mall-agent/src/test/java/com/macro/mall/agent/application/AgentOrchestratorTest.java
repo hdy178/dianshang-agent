@@ -1,0 +1,289 @@
+package com.macro.mall.agent.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.macro.mall.agent.config.AgentProperties;
+import com.macro.mall.agent.domain.model.AgentEvent;
+import com.macro.mall.agent.domain.model.AgentEventType;
+import com.macro.mall.agent.domain.model.AgentMessage;
+import com.macro.mall.agent.domain.model.Conversation;
+import com.macro.mall.agent.domain.model.ConversationStatus;
+import com.macro.mall.agent.domain.port.AgentEventRepository;
+import com.macro.mall.agent.domain.port.AgentMessageRepository;
+import com.macro.mall.agent.domain.port.AgentToolCallRepository;
+import com.macro.mall.agent.domain.port.ConversationRepository;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+
+class AgentOrchestratorTest {
+
+    private static final Instant NOW = Instant.parse("2026-08-08T10:00:00Z");
+
+    private final ChatModel chatModel = mock(ChatModel.class);
+    private final ShoppingToolFactory toolFactory = mock(ShoppingToolFactory.class);
+    private final ConversationRepository conversations = mock(ConversationRepository.class);
+    private final AgentMessageRepository messages = mock(AgentMessageRepository.class);
+    private final AgentToolCallRepository toolCalls = mock(AgentToolCallRepository.class);
+    private final AgentEventRepository events = mock(AgentEventRepository.class);
+    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    private final List<AgentEvent> persisted = new ArrayList<>();
+    private AgentOrchestrator orchestrator;
+
+    @BeforeEach
+    void setUp() {
+        when(conversations.findOwned(7L, 42L)).thenReturn(Optional.of(new Conversation(
+                7L, 42L, "owned", ConversationStatus.ACTIVE, "SPRING_AI", NOW, NOW, NOW, 0L)));
+        AtomicLong messageIds = new AtomicLong(100L);
+        when(messages.append(any())).thenAnswer(invocation -> withId(
+                invocation.getArgument(0), messageIds.incrementAndGet()));
+        when(toolCalls.start(anyLong(), anyString(), anyString(), any())).thenReturn(501L);
+        doAnswer(invocation -> {
+            persisted.add(invocation.getArgument(0));
+            return null;
+        }).when(events).append(any());
+        when(toolFactory.create(any())).thenAnswer(invocation -> new ToolCallback[] {
+                callback("searchProducts", arguments -> "{\"products\":[]}")
+        });
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofSeconds(45), Duration.ofSeconds(3)),
+                () -> NOW, new AgentResponseAssembler(json), json);
+    }
+
+    @Test
+    void persistsOwnedUserAndPendingAssistantBeforeCallingModel() {
+        when(chatModel.call(any(Prompt.class))).thenReturn(text("done"));
+
+        StepVerifier.create(orchestrator.stream(command()))
+                .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_STARTED)
+                .expectNextMatches(event -> event.type() == AgentEventType.TEXT_DELTA)
+                .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_COMPLETED)
+                .verifyComplete();
+
+        InOrder order = inOrder(conversations, messages, chatModel);
+        order.verify(conversations).findOwned(7L, 42L);
+        order.verify(messages, times(2)).append(any());
+        order.verify(chatModel).call(any(Prompt.class));
+        verify(messages).completeAssistant(anyLong(), org.mockito.ArgumentMatchers.eq("done"),
+                anyString(), anyInt(), anyInt(), anyLong(), anyLong());
+    }
+
+    @Test
+    void rejectsConversationOwnedByAnotherMemberBeforeAnyPersistenceOrModelCall() {
+        when(conversations.findOwned(7L, 99L)).thenReturn(Optional.empty());
+
+        StepVerifier.create(orchestrator.stream(new AgentTurnCommand(7L, 99L, "find a phone")))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(AgentApplicationException.class);
+                    assertThat(((AgentApplicationException) error).code())
+                            .isEqualTo("CONVERSATION_NOT_FOUND");
+                })
+                .verify();
+
+        verify(messages, never()).append(any());
+        verify(chatModel, never()).call(any(Prompt.class));
+    }
+
+    @Test
+    void disablesInternalExecutionAndUsesCallbacksCreatedForAuthenticatedTurn() {
+        when(chatModel.call(any(Prompt.class))).thenReturn(text("done"));
+
+        StepVerifier.create(orchestrator.stream(command())).thenConsumeWhile(event -> true).verifyComplete();
+
+        ArgumentCaptor<AgentExecutionContext> context = ArgumentCaptor.forClass(AgentExecutionContext.class);
+        verify(toolFactory).create(context.capture());
+        assertThat(context.getValue().memberId()).isEqualTo(42L);
+        ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel).call(prompt.capture());
+        assertThat(prompt.getValue().getOptions()).isInstanceOf(ToolCallingChatOptions.class);
+        ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getValue().getOptions();
+        assertThat(options.getInternalToolExecutionEnabled()).isFalse();
+        assertThat(options.getToolCallbacks()).hasSize(1);
+    }
+
+    @Test
+    void executesFiveCallsButNeverExecutesTheSixth() {
+        ToolCallback callback = callback("searchProducts", arguments -> "{\"products\":[]}");
+        when(toolFactory.create(any())).thenReturn(new ToolCallback[] {callback});
+        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(6));
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+
+        assertThat(result).isNotNull();
+        assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TOOL_BUDGET_EXCEEDED");
+        assertThat(result.get(result.size() - 1).type()).isEqualTo(AgentEventType.MESSAGE_FAILED);
+        verify(toolCalls, times(5)).start(anyLong(), anyString(), anyString(), any());
+        verify(messages).failAssistant(anyLong(), anyString(),
+                org.mockito.ArgumentMatchers.eq("TOOL_BUDGET_EXCEEDED"), anyLong());
+    }
+
+    @Test
+    void toolFailureIsAuditedAndExposedOnlyAsStableDomainEvents() {
+        when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
+                callback("searchProducts", arguments -> {
+                    throw new IllegalStateException("secret backend stack");
+                })
+        });
+        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1));
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+
+        assertThat(result).extracting(AgentEvent::type)
+                .contains(AgentEventType.TOOL_STARTED, AgentEventType.TOOL_FAILED,
+                        AgentEventType.MESSAGE_FAILED);
+        assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TOOL_EXECUTION_FAILED");
+        assertThat(result).allSatisfy(event -> assertThat(event.toString())
+                .doesNotContain("secret backend stack"));
+        verify(toolCalls).fail(501L, "TOOL_EXECUTION_FAILED", 0L);
+        verify(messages).failAssistant(anyLong(), anyString(),
+                org.mockito.ArgumentMatchers.eq("TOOL_EXECUTION_FAILED"), anyLong());
+    }
+
+    @Test
+    void toolTimeoutFailsTurnWithStableCode() {
+        when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
+                callback("searchProducts", arguments -> {
+                    try {
+                        Thread.sleep(200);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return "{}";
+                })
+        });
+        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1));
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
+                () -> NOW, new AgentResponseAssembler(json), json);
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+
+        assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TOOL_TIMEOUT");
+        verify(toolCalls).fail(501L, "TOOL_TIMEOUT", 20L);
+    }
+
+    @Test
+    void turnTimeoutCompletesPendingAssistantAsFailed() {
+        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
+            Thread.sleep(200);
+            return text("late");
+        });
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofMillis(20), Duration.ofSeconds(1)),
+                () -> NOW, new AgentResponseAssembler(json), json);
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+
+        assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TURN_TIMEOUT");
+        verify(messages).failAssistant(anyLong(), anyString(),
+                org.mockito.ArgumentMatchers.eq("TURN_TIMEOUT"), anyLong());
+    }
+
+    @Test
+    void everyEventIsPersistedBeforeItIsEmittedAndSequencesAreStrictlyIncreasing() {
+        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1), text("done"));
+
+        AtomicLong previous = new AtomicLong(0L);
+        StepVerifier.create(orchestrator.stream(command()))
+                .thenConsumeWhile(event -> {
+                    assertThat(persisted).contains(event);
+                    assertThat(event.sequence()).isGreaterThan(previous.getAndSet(event.sequence()));
+                    return true;
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void auditArgumentsAreMinimizedBeforeRepositoryReceivesThem() {
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("call-1", "function", "searchProducts",
+                                "{\"keyword\":\"phone\",\"reasoning\":\"private\","
+                                        + "\"memberId\":999,\"apiKey\":\"hidden\","
+                                        + "\"page\":0,\"pageSize\":20}")))
+                        .build()))));
+
+        orchestrator.stream(command()).collectList().block();
+
+        ArgumentCaptor<String> audit = ArgumentCaptor.forClass(String.class);
+        verify(toolCalls).start(anyLong(), anyString(), audit.capture(), any());
+        assertThat(audit.getValue()).contains("keyword", "pageSize")
+                .doesNotContain("reasoning", "memberId", "apiKey", "hidden", "private");
+    }
+
+    private static AgentTurnCommand command() {
+        return new AgentTurnCommand(7L, 42L, "find a phone");
+    }
+
+    private static AgentProperties properties(Duration turnTimeout, Duration toolTimeout) {
+        return new AgentProperties("qwen-plus", 5, turnTimeout, toolTimeout,
+                Duration.ofMinutes(10), 90, false);
+    }
+
+    private static AgentMessage withId(AgentMessage message, long id) {
+        return new AgentMessage(id, message.conversationId(), message.role(), message.content(),
+                message.structuredContent(), message.promptVersion(), message.modelName(),
+                message.inputTokens(), message.outputTokens(), message.firstTokenMs(),
+                message.totalLatencyMs(), message.errorCode(), message.createdAt());
+    }
+
+    private static ChatResponse text(String content) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(content))));
+    }
+
+    private static ChatResponse toolCalls(int count) {
+        List<AssistantMessage.ToolCall> calls = new ArrayList<>();
+        for (int index = 1; index <= count; index++) {
+            calls.add(new AssistantMessage.ToolCall("call-" + index, "function",
+                    "searchProducts", "{\"keyword\":\"phone\",\"page\":0,\"pageSize\":20}"));
+        }
+        return new ChatResponse(List.of(new Generation(AssistantMessage.builder()
+                .content("").toolCalls(calls).build())));
+    }
+
+    private static ToolCallback callback(String name, Function<String, String> implementation) {
+        return new ToolCallback() {
+            @Override
+            public ToolDefinition getToolDefinition() {
+                return ToolDefinition.builder().name(name).description("test")
+                        .inputSchema("{\"type\":\"object\"}").build();
+            }
+
+            @Override
+            public String call(String toolInput) {
+                return implementation.apply(toolInput);
+            }
+        };
+    }
+}
