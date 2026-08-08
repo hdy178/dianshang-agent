@@ -166,7 +166,9 @@ public class PortalMemberPreferenceAdapter implements MemberPreferencePort {
         if (!(node instanceof ArrayNode array)) throw new IllegalArgumentException();
         TreeSet<Long> result = new TreeSet<>();
         for (JsonNode id : array) {
-            if (!id.canConvertToLong()) throw new IllegalArgumentException();
+            if (!id.isIntegralNumber() || !id.canConvertToLong()) {
+                throw new IllegalArgumentException();
+            }
             result.add(id.longValue());
         }
         return Collections.unmodifiableSet(new LinkedHashSet<>(result));

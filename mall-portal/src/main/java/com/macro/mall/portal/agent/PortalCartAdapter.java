@@ -69,10 +69,9 @@ public class PortalCartAdapter implements CartPort {
         String hash = payloadHash(action.payload());
         try {
             return transactions.execute(status -> executeWinner(action, hash));
+        } catch (ReceiptReservationDuplicate duplicate) {
+            return replay(action, hash);
         } catch (DataAccessException failure) {
-            if (isDuplicate(failure)) {
-                return replay(action, hash);
-            }
             throw AgentApplicationException.serviceUnavailable("CART_RECEIPT_UNAVAILABLE");
         } catch (AgentApplicationException failure) {
             throw failure;
@@ -82,16 +81,29 @@ public class PortalCartAdapter implements CartPort {
     }
 
     private CartMutationResult executeWinner(ConfirmedCartAction action, String hash) {
-        jdbc.update("INSERT INTO ai_cart_execution(member_id,idempotency_key,payload_hash,status,"
-                        + "created_at) VALUES(:member,:key,:hash,:status,:created)",
-                Map.of("member", action.memberId(), "key", action.idempotencyKey(),
-                        "hash", hash, "status", RESERVED, "created", clock.instant()));
+        try {
+            jdbc.update("INSERT INTO ai_cart_execution(member_id,idempotency_key,payload_hash,status,"
+                            + "created_at) VALUES(:member,:key,:hash,:status,:created)",
+                    Map.of("member", action.memberId(), "key", action.idempotencyKey(),
+                            "hash", hash, "status", RESERVED, "created", clock.instant()));
+        } catch (DataAccessException reservationFailure) {
+            if (isDuplicate(reservationFailure)) {
+                throw new ReceiptReservationDuplicate();
+            }
+            throw reservationFailure;
+        }
         OmsCartItem item = new OmsCartItem();
         item.setMemberId(action.memberId());
         item.setProductId(action.payload().productId());
         item.setProductSkuId(action.payload().skuId());
         item.setQuantity(action.payload().quantity());
-        if (carts.add(item) != 1) {
+        int affected;
+        try {
+            affected = carts.add(item);
+        } catch (RuntimeException cartFailure) {
+            throw AgentApplicationException.badGateway("CART_ADD_FAILED");
+        }
+        if (affected != 1) {
             throw AgentApplicationException.badGateway("CART_ADD_FAILED");
         }
         java.util.HashMap<String, Object> completion = new java.util.HashMap<>();
@@ -163,5 +175,11 @@ public class PortalCartAdapter implements CartPort {
     }
 
     private record Receipt(String payloadHash, String status, Long cartItemId, Integer quantity) {
+    }
+
+    private static final class ReceiptReservationDuplicate extends RuntimeException {
+        private ReceiptReservationDuplicate() {
+            super("Receipt reservation already exists", null, false, false);
+        }
     }
 }

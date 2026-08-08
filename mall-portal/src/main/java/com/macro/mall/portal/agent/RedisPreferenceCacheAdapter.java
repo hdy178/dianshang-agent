@@ -113,7 +113,9 @@ public class RedisPreferenceCacheAdapter implements PreferenceCachePort {
         if (!(node instanceof ArrayNode array)) throw new IllegalArgumentException();
         TreeSet<Long> ids = new TreeSet<>();
         for (JsonNode value : array) {
-            if (!value.canConvertToLong() || value.longValue() < 1) throw new IllegalArgumentException();
+            if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 1) {
+                throw new IllegalArgumentException();
+            }
             ids.add(value.longValue());
         }
         return Set.copyOf(ids);
