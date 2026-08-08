@@ -441,6 +441,36 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void saturatedManagedExecutionPoolFailsTurnWithStableBusyCode() throws Exception {
+        CountDownLatch occupied = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AgentExecutionPool saturatedPool = new AgentExecutionPool(1, 0);
+        saturatedPool.submit(() -> {
+            occupied.countDown();
+            release.await();
+            return null;
+        });
+        assertThat(occupied.await(1, TimeUnit.SECONDS)).isTrue();
+        AgentOrchestrator saturated = new AgentOrchestrator(chatModel, toolFactory, conversations,
+                messages, toolCalls, events, properties(Duration.ofSeconds(2),
+                Duration.ofMillis(20)), () -> NOW, new AgentResponseAssembler(json),
+                saturatedPool);
+
+        try {
+            List<AgentEvent> result = saturated.stream(command()).collectList().block();
+
+            assertThat(result).isNotNull();
+            assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("AGENT_BUSY");
+            verify(chatModel, never()).call(any(Prompt.class));
+            verify(messages, times(1)).failAssistant(anyLong(), anyString(),
+                    org.mockito.ArgumentMatchers.eq("AGENT_BUSY"), anyLong());
+        } finally {
+            release.countDown();
+            saturatedPool.close();
+        }
+    }
+
+    @Test
     void completedEventUsageMatchesPersistedAssistantTokens() {
         ChatResponse response = new ChatResponse(
                 List.of(new Generation(new AssistantMessage("done"))),
