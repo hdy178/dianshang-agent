@@ -1,0 +1,57 @@
+spring:
+  main:
+    lazy-initialization: true
+  datasource:
+    url: jdbc:h2:mem:mall_agent_local;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  flyway:
+    locations: classpath:db/agent,classpath:db/agent-local
+  ai:
+    model:
+      chat: none
+      embedding: none
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+  rabbitmq:
+    dynamic: false
+    listener:
+      simple:
+        auto-startup: false
+      direct:
+        auto-startup: false
+  data:
+    mongodb:
+      repositories:
+        type: none
+    redis:
+      repositories:
+        enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoRepositoriesAutoConfiguration
+      - com.alibaba.druid.spring.boot3.autoconfigure.DruidDataSourceAutoConfigure
+  task:
+    scheduling:
+      enabled: false
+
+mall:
+  agent:
+    mock-enabled: true
+    model: qwen-plus
+    max-tool-calls: 5
+    turn-timeout: 45s
+    tool-timeout: 3s
+    pending-action-ttl: 10m
+    conversation-retention-days: 90
+
+logging:
+  level:
+    root: info
+    com.macro.mall: info

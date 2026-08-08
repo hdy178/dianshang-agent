@@ -25,6 +25,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 class LocalAgentComponentsTest {
 
@@ -47,7 +48,7 @@ class LocalAgentComponentsTest {
                 && !product.name().contains("�"));
         assertThat(catalog.details(List.of(1002L, 1001L, 1002L)))
                 .extracting(detail -> detail.productId()).containsExactly(1002L, 1001L);
-        assertThat(catalog.details(List.of(1001L)).getFirst().observedAt())
+        assertThat(catalog.details(List.of(1001L)).get(0).observedAt())
                 .isEqualTo(clock.instant());
     }
 
@@ -115,6 +116,20 @@ class LocalAgentComponentsTest {
                     }
                 })).isInstanceOf(IllegalStateException.class);
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    @Test
+    void productionProfileDoesNotCreateSyntheticIdentityOrLocalPorts() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().setActiveProfiles("prod");
+            context.register(LocalAgentPortsConfiguration.class,
+                    LocalMemberAuthenticationFilter.class);
+            context.refresh();
+
+            assertThat(context.getBeansOfType(LocalMemberAuthenticationFilter.class)).isEmpty();
+            assertThat(context.getBeansOfType(LocalCurrentMemberPort.class)).isEmpty();
+            assertThat(context.getBeansOfType(LocalProductCatalogAdapter.class)).isEmpty();
+        }
     }
 
     static final class MutableClock extends Clock {
