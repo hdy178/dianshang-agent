@@ -10,6 +10,9 @@ import com.macro.mall.agent.domain.model.ComparisonProjection.Product;
 import com.macro.mall.agent.domain.model.ComparisonProjection.Row;
 import com.macro.mall.agent.domain.model.ComparisonProjection.Value;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -150,8 +153,7 @@ public final class AgentResponseAssembler {
             }
             rows.add(new Row(dimension, values));
         }
-        String observedAt = root.path("observedAt").isTextual()
-                ? root.path("observedAt").textValue() : null;
+        String observedAt = normalizedInstant(root.path("observedAt"));
         String productWord = products.size() == 1 ? " product" : " products";
         String dimensionWord = dimensions.size() == 1 ? " dimension" : " dimensions";
         String summary = "Compared " + products.size() + productWord + " across "
@@ -161,6 +163,22 @@ public final class AgentResponseAssembler {
                     dimensions, rows, safePositiveLongs(root.path("missingProductIds"), 8),
                     observedAt, summary);
         } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
+    private static String normalizedInstant(JsonNode value) {
+        if (value.isTextual()) return value.textValue();
+        if (!value.isNumber()) return null;
+        try {
+            BigDecimal epochSeconds = value.decimalValue();
+            if (epochSeconds.signum() < 0) return null;
+            BigDecimal wholeSeconds = epochSeconds.setScale(0, RoundingMode.FLOOR);
+            long seconds = wholeSeconds.longValueExact();
+            long nanos = epochSeconds.subtract(wholeSeconds).movePointRight(9)
+                    .setScale(0, RoundingMode.DOWN).longValueExact();
+            return Instant.ofEpochSecond(seconds, nanos).toString();
+        } catch (ArithmeticException | DateTimeException invalid) {
             return null;
         }
     }
