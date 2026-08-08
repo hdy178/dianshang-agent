@@ -17,4 +17,5 @@ target/
 
 # Local design and import artifacts #
 .superpowers/
+.worktrees/
 _upstream_download/
