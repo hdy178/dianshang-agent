@@ -31,6 +31,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -247,6 +250,46 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void turnDeadlineDoesNotWaitForeverForModelThatIgnoresInterrupt() throws Exception {
+        CountDownLatch modelStarted = new CountDownLatch(1);
+        CountDownLatch releaseModel = new CountDownLatch(1);
+        CountDownLatch modelExited = new CountDownLatch(1);
+        when(chatModel.call(any(Prompt.class))).thenAnswer(invocation -> {
+            modelStarted.countDown();
+            awaitIgnoringInterrupt(releaseModel);
+            modelExited.countDown();
+            return text("late ignored-interrupt result");
+        });
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofMillis(40), Duration.ofSeconds(1)),
+                () -> NOW, new AgentResponseAssembler(json));
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        Future<List<AgentEvent>> response = caller.submit(
+                () -> orchestrator.stream(command()).collectList().block());
+
+        try {
+            assertThat(modelStarted.await(1, TimeUnit.SECONDS)).isTrue();
+            List<AgentEvent> result = response.get(1, TimeUnit.SECONDS);
+            int persistedAtTerminal = persisted.size();
+
+            assertThat(result).isNotNull();
+            assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TURN_TIMEOUT");
+            releaseModel.countDown();
+            assertThat(modelExited.await(1, TimeUnit.SECONDS)).isTrue();
+            Thread.sleep(100);
+            assertThat(persisted).hasSize(persistedAtTerminal);
+            verify(messages, never()).completeAssistant(anyLong(), anyString(), anyString(),
+                    anyInt(), anyInt(), anyLong(), anyLong());
+            verify(messages, times(1)).failAssistant(anyLong(), anyString(),
+                    org.mockito.ArgumentMatchers.eq("TURN_TIMEOUT"), anyLong());
+        } finally {
+            releaseModel.countDown();
+            caller.shutdownNow();
+            caller.awaitTermination(1, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     void toolTimeoutPreventsPrepareFromStartingAfterDelayedPureStage() throws Exception {
         PendingActionService pendingActions = mock(PendingActionService.class);
         CountDownLatch pureStageStarted = new CountDownLatch(1);
@@ -282,6 +325,52 @@ class AgentOrchestratorTest {
         assertThat(result.get(result.size() - 1).errorCode()).isEqualTo("TOOL_TIMEOUT");
         verify(pendingActions, org.mockito.Mockito.after(250).never())
                 .prepare(anyLong(), anyLong(), any(), anyString());
+    }
+
+    @Test
+    void toolTimeoutDoesNotWaitForeverForCallbackThatIgnoresInterrupt() throws Exception {
+        CountDownLatch toolStarted = new CountDownLatch(1);
+        CountDownLatch releaseTool = new CountDownLatch(1);
+        CountDownLatch toolExited = new CountDownLatch(1);
+        when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
+                callback("searchProducts", arguments -> {
+                    toolStarted.countDown();
+                    awaitIgnoringInterrupt(releaseTool);
+                    toolExited.countDown();
+                    return "{\"products\":[]}";
+                })
+        });
+        when(chatModel.call(any(Prompt.class))).thenReturn(toolCalls(1));
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
+                () -> NOW, new AgentResponseAssembler(json));
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        Future<List<AgentEvent>> response = caller.submit(
+                () -> orchestrator.stream(command()).collectList().block());
+
+        try {
+            assertThat(toolStarted.await(1, TimeUnit.SECONDS)).isTrue();
+            List<AgentEvent> result = response.get(1, TimeUnit.SECONDS);
+            int persistedAtTerminal = persisted.size();
+
+            assertThat(result).isNotNull();
+            assertThat(result.get(result.size() - 1).errorCode())
+                    .isEqualTo("TOOL_CANCELLATION_PENDING");
+            verify(toolCalls).fail(501L, "TOOL_CANCELLATION_PENDING",
+                    org.mockito.ArgumentMatchers.longThat(duration -> duration >= 20L));
+            releaseTool.countDown();
+            assertThat(toolExited.await(1, TimeUnit.SECONDS)).isTrue();
+            Thread.sleep(100);
+            assertThat(persisted).hasSize(persistedAtTerminal);
+            verify(messages, never()).completeAssistant(anyLong(), anyString(), anyString(),
+                    anyInt(), anyInt(), anyLong(), anyLong());
+            verify(messages, times(1)).failAssistant(anyLong(), anyString(),
+                    org.mockito.ArgumentMatchers.eq("TOOL_CANCELLATION_PENDING"), anyLong());
+        } finally {
+            releaseTool.countDown();
+            caller.shutdownNow();
+            caller.awaitTermination(1, TimeUnit.SECONDS);
+        }
     }
 
     @Test
@@ -493,6 +582,16 @@ class AgentOrchestratorTest {
             // The RED implementation has no server-owned side-effect gate.
         } catch (ReflectiveOperationException blocked) {
             throw new IllegalStateException("side effect was blocked", blocked);
+        }
+    }
+
+    private static void awaitIgnoringInterrupt(CountDownLatch release) {
+        while (release.getCount() > 0) {
+            try {
+                release.await();
+            } catch (InterruptedException ignored) {
+                // Deliberately simulate a dependency that does not cooperate with cancellation.
+            }
         }
     }
 }
