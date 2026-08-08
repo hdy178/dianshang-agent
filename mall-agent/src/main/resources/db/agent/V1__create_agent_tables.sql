@@ -101,3 +101,4 @@ CREATE TABLE ai_feedback (
   PRIMARY KEY (id),
   UNIQUE KEY uk_ai_feedback_message_member (message_id, member_id)
 );
+

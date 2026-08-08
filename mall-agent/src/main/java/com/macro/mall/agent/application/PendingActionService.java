@@ -68,14 +68,17 @@ public class PendingActionService {
         PendingAction confirmed = claim.confirmed();
         CartMutationResult result;
         try {
-            result = cartPort.add(confirmed.toConfirmedCartAction());
+            result = cartPort.add(claim.recovery()
+                    ? confirmed.toRecoveryCartAction()
+                    : confirmed.toConfirmedCartAction());
         } catch (RuntimeException cartFailure) {
             failureRecorder.record(confirmed.id(), confirmed.memberId(), confirmed.version(), now);
             throw AgentApplicationException.badGateway("CART_EXECUTION_FAILED");
         }
 
         transactions.markExecuted(confirmed, now);
-        return ActionConfirmation.executed(confirmed.id(), result.cartItemId(), result.quantity());
+        return ActionConfirmation.executed(confirmed.id(), result.cartItemId(), result.quantity(),
+                result.replayed());
     }
 
     public void cancel(long actionId, long memberId) {

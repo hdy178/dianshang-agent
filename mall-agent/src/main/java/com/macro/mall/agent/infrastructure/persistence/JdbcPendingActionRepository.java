@@ -1,5 +1,6 @@
 package com.macro.mall.agent.infrastructure.persistence;
 
+import com.macro.mall.agent.application.AgentClock;
 import com.macro.mall.agent.domain.model.CommerceModels.CartActionPayload;
 import com.macro.mall.agent.domain.model.PendingAction;
 import com.macro.mall.agent.domain.model.PendingActionStatus;
@@ -20,10 +21,12 @@ class JdbcPendingActionRepository implements PendingActionRepository {
 
     private final JdbcClient jdbc;
     private final JdbcJsonCodec json;
+    private final AgentClock clock;
 
-    JdbcPendingActionRepository(JdbcClient jdbc, JdbcJsonCodec json) {
+    JdbcPendingActionRepository(JdbcClient jdbc, JdbcJsonCodec json, AgentClock clock) {
         this.jdbc = jdbc;
         this.json = json;
+        this.clock = clock;
     }
 
     @Override
@@ -51,7 +54,7 @@ class JdbcPendingActionRepository implements PendingActionRepository {
                 .param("status", action.status().name())
                 .param("expiresAt", Timestamp.from(action.expiresAt()))
                 .param("version", action.version())
-                .param("createdAt", Timestamp.from(Instant.now()))
+                .param("createdAt", Timestamp.from(clock.now()))
                 .update(key, "id");
         Number value = key.getKey();
         if (value == null) {

@@ -85,6 +85,20 @@ public final class PendingAction {
         return new ConfirmedCartAction(memberId, payload, idempotencyKey);
     }
 
+    /** Rebuilds an idempotent server-side cart command after confirmation was persisted. */
+    public ConfirmedCartAction toRecoveryCartAction() {
+        if (id == null) {
+            throw new IllegalStateException("Action is not persisted");
+        }
+        if (status != PendingActionStatus.CONFIRMED) {
+            throw new IllegalStateException("Action is not confirmed");
+        }
+        if (!PayloadHasher.sha256(payload).equals(payloadHash)) {
+            throw new IllegalStateException("Action payload does not match hash");
+        }
+        return new ConfirmedCartAction(memberId, payload, idempotencyKey);
+    }
+
     public Long id() {
         return id;
     }

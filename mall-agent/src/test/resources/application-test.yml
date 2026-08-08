@@ -4,7 +4,10 @@ spring:
     username: sa
     password:
   flyway:
-    locations: classpath:db/migration
+    locations: classpath:db/agent
+    table: flyway_agent_schema_history
+    baseline-on-migrate: true
+    baseline-version: 0
   ai:
     model:
       chat: none

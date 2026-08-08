@@ -34,7 +34,7 @@ public class PendingActionTransactionCoordinator {
             case EXPIRED:
                 throw AgentApplicationException.conflict("ACTION_EXPIRED");
             case CONFIRMED:
-                throw AgentApplicationException.conflict("ACTION_FINALIZATION_CONFLICT");
+                return ConfirmationClaim.recovery(action);
             case PENDING:
                 return confirmPending(action, memberId, now);
             default:
@@ -97,14 +97,19 @@ public class PendingActionTransactionCoordinator {
                 .orElseThrow(() -> AgentApplicationException.notFound("ACTION_NOT_FOUND"));
     }
 
-    public record ConfirmationClaim(PendingAction confirmed, long actionId, boolean replayed) {
+    public record ConfirmationClaim(PendingAction confirmed, long actionId, boolean replayed,
+                                    boolean recovery) {
 
         private static ConfirmationClaim claimed(PendingAction confirmed) {
-            return new ConfirmationClaim(confirmed, confirmed.id(), false);
+            return new ConfirmationClaim(confirmed, confirmed.id(), false, false);
+        }
+
+        private static ConfirmationClaim recovery(PendingAction confirmed) {
+            return new ConfirmationClaim(confirmed, confirmed.id(), false, true);
         }
 
         private static ConfirmationClaim replayed(long actionId) {
-            return new ConfirmationClaim(null, actionId, true);
+            return new ConfirmationClaim(null, actionId, true, false);
         }
     }
 }
