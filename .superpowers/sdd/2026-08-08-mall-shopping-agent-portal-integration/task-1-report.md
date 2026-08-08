@@ -59,6 +59,9 @@
   `JAVA_HOME=E:\java mvn -DskipTests=false -pl mall-agent '-Dtest=QwenChatModelConfigurationTest,AgentProfileConfigurationTest,AgentMigrationIntegrationTest,AgentExceptionBoundaryMvcTest' test`
   -> 6 tests, 0 failures, 0 errors, 0 skipped. This includes the unchanged non-mock
   `DASHSCOPE_API_KEY` fail-fast contract.
+- Fresh full Agent run:
+  `JAVA_HOME=E:\java mvn -DskipTests=false -pl mall-agent test`
+  -> 127 tests, 0 failures, 0 errors, 0 skipped.
 - Portal reactor compile:
   `JAVA_HOME=E:\java mvn -DskipTests -pl mall-portal -am compile` -> build success.
 - `git diff --check 2ffa144a..HEAD` passed before this report.
