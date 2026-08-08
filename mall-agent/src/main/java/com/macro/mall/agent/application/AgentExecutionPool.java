@@ -19,29 +19,39 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.stereotype.Component;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 
-/** Bounded daemon workers for dependency calls that may block or ignore interruption. */
+/** Physically separate bounded daemon workers for turn coordination and dependency calls. */
 @Component
 public final class AgentExecutionPool implements AutoCloseable {
 
     private static final int DEFAULT_WORKERS = 8;
     private static final int DEFAULT_QUEUE_CAPACITY = 32;
 
-    private final ThreadPoolExecutor executor;
+    private final ThreadPoolExecutor dependencyExecutor;
+    private final ThreadPoolExecutor turnExecutor;
+    private final Scheduler turnScheduler;
 
     public AgentExecutionPool() {
-        this(DEFAULT_WORKERS, DEFAULT_QUEUE_CAPACITY);
+        this(DEFAULT_WORKERS, DEFAULT_QUEUE_CAPACITY,
+                DEFAULT_WORKERS, DEFAULT_QUEUE_CAPACITY);
     }
 
     AgentExecutionPool(int workers, int queueCapacity) {
-        if (workers < 1 || queueCapacity < 0) {
+        this(workers, queueCapacity, DEFAULT_WORKERS, DEFAULT_QUEUE_CAPACITY);
+    }
+
+    AgentExecutionPool(int dependencyWorkers, int dependencyQueueCapacity,
+                       int turnWorkers, int turnQueueCapacity) {
+        if (dependencyWorkers < 1 || dependencyQueueCapacity < 0
+                || turnWorkers < 1 || turnQueueCapacity < 0) {
             throw new IllegalArgumentException("Invalid agent execution pool bounds");
         }
-        BlockingQueue<Runnable> queue = queueCapacity == 0
-                ? new SynchronousQueue<>() : new ArrayBlockingQueue<>(queueCapacity);
-        this.executor = new ThreadPoolExecutor(workers, workers, 30L, TimeUnit.SECONDS, queue,
-                daemonThreadFactory(), new ThreadPoolExecutor.AbortPolicy());
-        this.executor.allowCoreThreadTimeOut(true);
+        this.dependencyExecutor = boundedExecutor(dependencyWorkers, dependencyQueueCapacity,
+                "agent-dependency-");
+        this.turnExecutor = boundedExecutor(turnWorkers, turnQueueCapacity, "agent-turn-");
+        this.turnScheduler = Schedulers.fromExecutorService(turnExecutor);
     }
 
     public <T> Execution<T> submit(Callable<T> operation) throws RejectedExecutionException {
@@ -49,22 +59,38 @@ public final class AgentExecutionPool implements AutoCloseable {
             throw new IllegalArgumentException("Agent operation is required");
         }
         Execution<T> execution = new Execution<>(operation);
-        Future<?> future = executor.submit(execution::run);
+        Future<?> future = dependencyExecutor.submit(execution::run);
         execution.attach(future);
         return execution;
+    }
+
+    Scheduler turnScheduler() {
+        return turnScheduler;
     }
 
     @Override
     @PreDestroy
     public void close() {
-        executor.shutdownNow();
+        turnScheduler.dispose();
+        turnExecutor.shutdownNow();
+        dependencyExecutor.shutdownNow();
     }
 
-    private static ThreadFactory daemonThreadFactory() {
+    private static ThreadPoolExecutor boundedExecutor(int workers, int queueCapacity,
+                                                      String threadPrefix) {
+        BlockingQueue<Runnable> queue = queueCapacity == 0
+                ? new SynchronousQueue<>() : new ArrayBlockingQueue<>(queueCapacity);
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(workers, workers, 30L,
+                TimeUnit.SECONDS, queue, daemonThreadFactory(threadPrefix),
+                new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    private static ThreadFactory daemonThreadFactory(String threadPrefix) {
         AtomicInteger sequence = new AtomicInteger();
         return runnable -> {
-            Thread thread = new Thread(runnable,
-                    "agent-execution-" + sequence.incrementAndGet());
+            Thread thread = new Thread(runnable, threadPrefix + sequence.incrementAndGet());
             thread.setDaemon(true);
             return thread;
         };

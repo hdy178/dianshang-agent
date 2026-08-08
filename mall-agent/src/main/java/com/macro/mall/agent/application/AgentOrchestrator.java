@@ -39,7 +39,6 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
-import reactor.core.scheduler.Schedulers;
 
 @Service
 public class AgentOrchestrator {
@@ -88,6 +87,7 @@ public class AgentOrchestrator {
     }
 
     private void startServerExecution(AgentTurnCommand command, Sinks.Many<AgentEvent> sink) {
+        AtomicReference<ExecutionState> stateRef = new AtomicReference<>();
         Mono.fromRunnable(() -> {
             conversations.findOwned(command.conversationId(), command.memberId())
                     .orElseThrow(() -> AgentApplicationException.notFound(
@@ -100,33 +100,48 @@ public class AgentOrchestrator {
             ExecutionState state = ExecutionState.start(command, assistant.id(),
                     UUID.randomUUID().toString(), properties.maxToolCalls(),
                     properties.turnTimeout());
-            Mono.fromRunnable(() -> {
-                        if (!state.tryStartExecution()) {
-                            return;
-                        }
-                        try {
-                            executeTurn(command, state, sink);
-                        } finally {
-                            state.markExecutionFinished();
-                        }
-                    })
-                    .subscribeOn(Schedulers.boundedElastic())
-                    .timeout(properties.turnTimeout())
-                    .onErrorResume(TimeoutException.class, failure -> {
-                        state.requestTurnCancellation();
-                        state.cancelCurrentDependency(CANCELLATION_JOIN_BUDGET);
-                        state.awaitExecutionFinished(CANCELLATION_JOIN_BUDGET);
-                        failTurn(state, "TURN_TIMEOUT", sink);
+            stateRef.set(state);
+            if (!state.tryStartExecution()) {
+                return;
+            }
+            try {
+                executeTurn(command, state, sink);
+            } finally {
+                state.markExecutionFinished();
+            }
+        }).subscribeOn(executionPool.turnScheduler())
+                .timeout(properties.turnTimeout())
+                .onErrorResume(TimeoutException.class, failure -> {
+                    ExecutionState state = stateRef.get();
+                    if (state == null) {
+                        sink.tryEmitError(AgentApplicationException.serviceUnavailable(
+                                "TURN_TIMEOUT"));
                         return Mono.empty();
-                    })
-                    .onErrorResume(failure -> {
+                    }
+                    state.requestTurnCancellation();
+                    state.cancelCurrentDependency(CANCELLATION_JOIN_BUDGET);
+                    state.awaitExecutionFinished(CANCELLATION_JOIN_BUDGET);
+                    failTurn(state, "TURN_TIMEOUT", sink);
+                    return Mono.empty();
+                })
+                .onErrorResume(failure -> {
+                    ExecutionState state = stateRef.get();
+                    if (state == null) {
+                        if (failure instanceof AgentApplicationException applicationFailure) {
+                            sink.tryEmitError(applicationFailure);
+                        } else {
+                            String code = containsRejection(failure)
+                                    ? "AGENT_BUSY" : "AGENT_EXECUTION_FAILED";
+                            sink.tryEmitError(AgentApplicationException.serviceUnavailable(code));
+                        }
+                    } else {
                         recoverUnexpected(state, sink);
-                        return Mono.empty();
-                    })
-                    .doFinally(ignored -> sink.tryEmitComplete())
-                    .block();
-        }).subscribeOn(Schedulers.boundedElastic())
-                .subscribe(ignored -> { }, sink::tryEmitError);
+                    }
+                    return Mono.empty();
+                })
+                .doFinally(ignored -> sink.tryEmitComplete())
+                .subscribe(ignored -> { }, failure -> sink.tryEmitError(
+                        AgentApplicationException.serviceUnavailable("AGENT_EXECUTION_FAILED")));
     }
 
     private void executeTurn(AgentTurnCommand command, ExecutionState state,
@@ -478,6 +493,17 @@ public class AgentOrchestrator {
         Throwable current = failure;
         for (int depth = 0; current != null && depth < 12; depth++) {
             if (current instanceof TimeoutException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static boolean containsRejection(Throwable failure) {
+        Throwable current = failure;
+        for (int depth = 0; current != null && depth < 12; depth++) {
+            if (current instanceof RejectedExecutionException) {
                 return true;
             }
             current = current.getCause();
