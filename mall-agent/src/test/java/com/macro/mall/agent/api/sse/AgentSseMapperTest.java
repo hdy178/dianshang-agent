@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.macro.mall.agent.application.AgentApplicationException;
 import com.macro.mall.agent.application.AgentEvents;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.macro.mall.agent.domain.model.AgentEvent;
 import com.macro.mall.agent.domain.model.AgentEventType;
 import java.time.Instant;
@@ -70,5 +72,29 @@ class AgentSseMapperTest {
 
         assertThat(data.toString()).contains("safe").doesNotContain("unknown", "secret",
                 "authorization", "Bearer");
+    }
+
+    @Test
+    void mapsTheCompleteVersionedComparisonWithoutDroppingRowsOrValues() {
+        Map<String, Object> comparison = Map.of(
+                "schemaVersion", "v1",
+                "products", List.of(Map.of("productId", 10L, "name", "Alpha",
+                        "price", 999.50d, "inStock", true)),
+                "dimensions", List.of("price", "battery"),
+                "rows", List.of(Map.of("dimension", "battery", "values",
+                        List.of(Map.of("productId", 10L, "value", "18 hours")))),
+                "missingProductIds", List.of(12L),
+                "observedAt", "2026-08-08T10:00:00Z",
+                "summary", "Compared 1 product across 2 dimensions");
+        AgentEvent event = AgentEvents.artifact(7, 8, 1, "trace",
+                Map.of("artifactType", "comparison", "comparison", comparison), NOW);
+
+        JsonNode mapped = new ObjectMapper().findAndRegisterModules().valueToTree(
+                mapper.toServerSentEvent(event).data().comparison());
+
+        assertThat(mapped.path("schemaVersion").asText()).isEqualTo("v1");
+        assertThat(mapped.at("/products/0/name").asText()).isEqualTo("Alpha");
+        assertThat(mapped.at("/rows/0/values/0/value").asText()).isEqualTo("18 hours");
+        assertThat(mapped.path("missingProductIds").toString()).isEqualTo("[12]");
     }
 }

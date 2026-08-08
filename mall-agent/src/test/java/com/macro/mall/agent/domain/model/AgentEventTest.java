@@ -136,6 +136,37 @@ class AgentEventTest {
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
+    @Test
+    void comparisonSanitizerPreservesOnlyTheCompleteVersionedProjection() {
+        Map<String, Object> comparison = new LinkedHashMap<>();
+        comparison.put("schemaVersion", "v1");
+        comparison.put("products", List.of(
+                Map.of("productId", 10L, "name", "Alpha", "price", 999.50d,
+                        "inStock", true, "memberId", 42L),
+                Map.of("productId", 11L, "name", "Beta", "price", 1099.00d,
+                        "inStock", false)));
+        comparison.put("dimensions", List.of("price", "stock", "battery"));
+        comparison.put("rows", List.of(
+                Map.of("dimension", "price", "values", List.of(
+                        Map.of("productId", 10L, "value", 999.50d),
+                        Map.of("productId", 11L, "value", 1099.00d))),
+                Map.of("dimension", "battery", "values", List.of(
+                        Map.of("productId", 10L, "value", "18 hours")))));
+        comparison.put("missingProductIds", List.of(12L));
+        comparison.put("observedAt", "2026-08-08T10:00:00Z");
+        comparison.put("summary", "Compared 2 products across 3 dimensions");
+        comparison.put("prompt", "private prompt");
+
+        AgentEvent event = eventWith(Map.of("comparison", comparison));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sanitized = (Map<String, Object>) event.data().get("comparison");
+        assertThat(sanitized).containsKeys("schemaVersion", "products", "dimensions", "rows",
+                "missingProductIds", "observedAt", "summary");
+        assertThat(sanitized.toString()).contains("Alpha", "999.5", "battery", "18 hours")
+                .doesNotContain("memberId", "prompt", "private");
+    }
+
     private AgentEvent eventWith(Map<String, Object> data) {
         return new AgentEvent(7L, 9L, 1L, AgentEventType.TEXT_DELTA, "trace-1", data,
                 null, Instant.parse("2026-08-09T00:00:00Z"));

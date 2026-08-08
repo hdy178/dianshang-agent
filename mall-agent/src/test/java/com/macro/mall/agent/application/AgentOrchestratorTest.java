@@ -652,11 +652,7 @@ class AgentOrchestratorTest {
     @Test
     void persistedStructuredContentRestoresAllowlistedComparisonWithoutIdentityData()
             throws Exception {
-        String comparison = """
-                {"products":[{"productId":10,"name":"A"},{"productId":11,"name":"B",\
-                "memberId":42}],"dimensions":["price","battery"],"missingProductIds":[12],\
-                "observedAt":"2026-08-08T10:00:00Z","memberId":42,"reasoning":"private"}
-                """;
+        String comparison = AgentResponseAssemblerTest.comparisonResult();
         when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
                 callback("compareProducts", arguments -> comparison)
         });
@@ -671,7 +667,7 @@ class AgentOrchestratorTest {
         }).when(messages).completeAssistant(anyLong(), anyString(), anyString(), anyInt(), anyInt(),
                 anyLong(), anyLong());
 
-        orchestrator.stream(command()).collectList().block();
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
 
         com.fasterxml.jackson.databind.JsonNode structured = json.readTree(stored.get());
         AgentMessage persistedMessage = new AgentMessage(102L, 7L,
@@ -685,10 +681,24 @@ class AgentOrchestratorTest {
         assertThat(structured.path("schemaVersion").asText()).isEqualTo("v1");
         assertThat(detail.messages().get(0).structuredContent()).isEqualTo(structured);
         assertThat(structured.at("/artifacts/0/artifactType").asText()).isEqualTo("comparison");
-        assertThat(structured.at("/artifacts/0/comparison/productIds").isArray()).isTrue();
-        assertThat(structured.toString()).contains("productIds", "dimensions", "summary",
-                        "missingProductIds", "observedAt")
-                .doesNotContain("memberId", "reasoning", "private");
+        AgentEvent liveArtifact = result.stream()
+                .filter(event -> event.type() == AgentEventType.ARTIFACT_UPDATED)
+                .findFirst().orElseThrow();
+        com.macro.mall.agent.api.sse.AgentSseMapper.AgentSseData liveData =
+                new com.macro.mall.agent.api.sse.AgentSseMapper()
+                        .toServerSentEvent(liveArtifact).data();
+        com.fasterxml.jackson.databind.JsonNode liveComparison =
+                json.valueToTree(liveData.comparison());
+        com.fasterxml.jackson.databind.JsonNode detailComparison = detail.messages().get(0)
+                .structuredContent().at("/artifacts/0/comparison");
+
+        assertThat(liveComparison).isEqualTo(detailComparison);
+        assertThat(liveComparison.at("/rows/0/values/0/value").decimalValue())
+                .isEqualByComparingTo("999.50");
+        assertThat(liveComparison.toString()).contains("products", "dimensions", "rows",
+                        "missingProductIds", "observedAt", "summary")
+                .doesNotContain("memberId", "reasoning", "private", "prompt",
+                        "alice@example.com");
     }
 
     @Test
