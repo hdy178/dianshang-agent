@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:agent;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  flyway:
+    locations: classpath:db/migration
+  ai:
+    model:
+      chat: none
+mall:
+  agent:
+    model: qwen-plus
+    max-tool-calls: 5
+    turn-timeout: 45s
+    tool-timeout: 3s
+    pending-action-ttl: 10m
+    conversation-retention-days: 90
+    mock-enabled: true
