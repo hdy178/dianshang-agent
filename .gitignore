@@ -9,3 +9,12 @@ target/
 .settings/
 .classpath
 .project
+
+# Local secrets #
+.env
+.env.*
+!.env.example
+
+# Local design and import artifacts #
+.superpowers/
+_upstream_download/
