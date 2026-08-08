@@ -195,13 +195,12 @@ class PortalProductCatalogAdapterTest {
     }
 
     @Test
-    void legacyMissingProductNullDereferenceIsSkippedWithoutStoppingTheBatch() {
-        when(products.detail(1L)).thenThrow(new NullPointerException("legacy missing product"));
-        when(products.detail(2L)).thenReturn(detail(product(2L, "P2", BigDecimal.ONE, 1)));
+    void unexpectedDetailNullDereferencePropagates() {
+        NullPointerException failure = new NullPointerException("internal mapper failure");
+        when(products.detail(1L)).thenThrow(failure);
 
-        List<ProductDetails> result = adapter.details(List.of(1L, 2L));
-
-        assertThat(result).extracting(ProductDetails::productId).containsExactly(2L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.details(List.of(1L, 2L)))
+                .isSameAs(failure);
     }
 
     private static PmsProduct product(Long id, String name, BigDecimal price, Integer stock) {
