@@ -16,7 +16,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -66,7 +71,7 @@ public class AgentOrchestrator {
     }
 
     public Flux<AgentEvent> stream(AgentTurnCommand command) {
-        return Flux.defer(() -> {
+        Flux<AgentEvent> serverOwned = Flux.defer(() -> {
             conversations.findOwned(command.conversationId(), command.memberId())
                     .orElseThrow(() -> AgentApplicationException.notFound(
                             "CONVERSATION_NOT_FOUND"));
@@ -76,16 +81,31 @@ public class AgentOrchestrator {
                     command.conversationId(), AgentSystemPrompt.VERSION, properties.model(),
                     clock.now()));
             ExecutionState state = ExecutionState.start(command, assistant.id(),
-                    UUID.randomUUID().toString(), properties.maxToolCalls());
-            Mono<List<AgentEvent>> work = Mono.fromCallable(() -> executeTurn(command, state))
+                    UUID.randomUUID().toString(), properties.maxToolCalls(),
+                    properties.turnTimeout());
+            Mono<List<AgentEvent>> work = Mono.fromCallable(() -> {
+                        if (!state.tryStartExecution()) {
+                            return List.<AgentEvent>of();
+                        }
+                        try {
+                            return executeTurn(command, state);
+                        } finally {
+                            state.markExecutionFinished();
+                        }
+                    })
+                    .doOnCancel(state::requestTurnCancellation)
                     .subscribeOn(Schedulers.boundedElastic())
-                    .cache();
-            return work.timeout(properties.turnTimeout())
+                    .timeout(properties.turnTimeout())
+                    .onErrorResume(TimeoutException.class, failure -> {
+                        state.requestTurnCancellation();
+                        state.awaitExecutionFinished();
+                        return Mono.just(failTurn(state, "TURN_TIMEOUT"));
+                    });
+            return work
                     .flatMapMany(Flux::fromIterable)
-                    .onErrorResume(TimeoutException.class,
-                            failure -> Flux.fromIterable(failTurn(state, "TURN_TIMEOUT")))
                     .onErrorResume(failure -> recoverUnexpected(state));
         });
+        return serverOwned.cache();
     }
 
     private List<AgentEvent> executeTurn(AgentTurnCommand command, ExecutionState state) {
@@ -94,7 +114,8 @@ public class AgentOrchestrator {
                 state.nextSequence(), state.traceId(), clock.now()), state);
 
         AgentExecutionContext context = new AgentExecutionContext(state.memberId(),
-                state.conversationId(), state.assistantMessageId(), state.traceId());
+                state.conversationId(), state.assistantMessageId(), state.traceId(),
+                state::requireSideEffectAllowed);
         ToolCallback[] callbacks = toolFactory.create(context);
         Map<String, ToolCallback> callbackByName = new LinkedHashMap<>();
         Arrays.stream(callbacks).forEach(callback -> callbackByName.put(
@@ -114,12 +135,15 @@ public class AgentOrchestrator {
             try {
                 response = chatModel.call(prompt);
             } catch (Exception modelFailure) {
+                if (state.turnCancellationRequested()) {
+                    return emitted;
+                }
                 if (containsTimeout(modelFailure)) {
                     return finishFailure(emitted, state, "MODEL_TIMEOUT");
                 }
                 return finishFailure(emitted, state, "MODEL_CALL_FAILED");
             }
-            if (state.terminated()) {
+            if (state.terminated() || state.turnCancellationRequested()) {
                 return emitted;
             }
             if (response == null || response.getResult() == null
@@ -128,8 +152,9 @@ public class AgentOrchestrator {
             }
             Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
             if (usage != null) {
-                inputTokens += nullableToken(usage.getPromptTokens());
-                outputTokens += nullableToken(usage.getCompletionTokens());
+                inputTokens = addTokens(inputTokens, nullableToken(usage.getPromptTokens()));
+                outputTokens = addTokens(outputTokens,
+                        nullableToken(usage.getCompletionTokens()));
             }
             AssistantMessage output = response.getResult().getOutput();
             if (!output.hasToolCalls()) {
@@ -147,7 +172,7 @@ public class AgentOrchestrator {
                         state.elapsedMillis());
                 persistTerminal(emitted, AgentEvents.completed(state.conversationId(),
                         state.assistantMessageId(), state.nextSequence(), state.traceId(),
-                        state.elapsedMillis(), clock.now()));
+                        state.elapsedMillis(), inputTokens, outputTokens, clock.now()));
                 return emitted;
             }
 
@@ -174,7 +199,10 @@ public class AgentOrchestrator {
                         state.assistantMessageId(), state.nextSequence(), state.traceId(),
                         requested.name(), auditId, clock.now()), state);
 
-                ToolResult toolResult = executeTool(callback, requested.arguments());
+                ToolResult toolResult = executeTool(callback, requested.arguments(), state);
+                if (state.turnCancellationRequested()) {
+                    return emitted;
+                }
                 if (!toolResult.succeeded()) {
                     toolCalls.fail(auditId, toolResult.errorCode(), toolResult.durationMs());
                     persist(emitted, AgentEvents.toolFailed(state.conversationId(),
@@ -211,21 +239,66 @@ public class AgentOrchestrator {
         return emitted;
     }
 
-    private ToolResult executeTool(ToolCallback callback, String arguments) {
+    private ToolResult executeTool(ToolCallback callback, String arguments,
+                                   ExecutionState state) {
         long startedNanos = System.nanoTime();
-        try {
-            String result = Mono.fromCallable(() -> callback.call(arguments))
-                    .subscribeOn(Schedulers.boundedElastic())
-                    .timeout(properties.toolTimeout())
-                    .block();
-            long duration = elapsedMillis(startedNanos);
-            return new ToolResult(result == null ? "{}" : result, null, duration);
-        } catch (Exception failure) {
-            if (containsTimeout(failure)) {
-                return new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis());
+        long sideEffectEpochBeforeCall = state.sideEffectEpoch();
+        CountDownLatch taskFinished = new CountDownLatch(1);
+        AtomicBoolean completedSuccessfully = new AtomicBoolean();
+        AtomicReference<String> completedResult = new AtomicReference<>();
+        AtomicReference<Throwable> completedFailure = new AtomicReference<>();
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            try {
+                completedResult.set(callback.call(arguments));
+                completedSuccessfully.set(true);
+            } catch (RuntimeException failure) {
+                completedFailure.set(failure);
             }
+            return null;
+        });
+        Schedulers.boundedElastic().schedule(() -> {
+            try {
+                task.run();
+            } finally {
+                taskFinished.countDown();
+            }
+        });
+        try {
+            task.get(properties.toolTimeout().toNanos(), TimeUnit.NANOSECONDS);
+            return completedToolResult(completedSuccessfully.get(), completedResult.get(),
+                    completedFailure.get(), startedNanos);
+        } catch (TimeoutException failure) {
+            state.requestToolCancellation();
+            task.cancel(true);
+            ExecutionState.awaitUninterruptibly(taskFinished);
+            if (state.sideEffectEpoch() != sideEffectEpochBeforeCall
+                    && completedSuccessfully.get()) {
+                state.clearToolCancellation();
+                return new ToolResult(completedResult.get() == null ? "{}"
+                        : completedResult.get(), null, elapsedMillis(startedNanos));
+            }
+            return new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis());
+        } catch (InterruptedException failure) {
+            state.requestTurnCancellation();
+            task.cancel(true);
+            ExecutionState.awaitUninterruptibly(taskFinished);
+            Thread.currentThread().interrupt();
+            return new ToolResult(null, "TURN_TIMEOUT", elapsedMillis(startedNanos));
+        } catch (java.util.concurrent.ExecutionException impossibleWrapperFailure) {
             return new ToolResult(null, "TOOL_EXECUTION_FAILED", elapsedMillis(startedNanos));
         }
+    }
+
+    private ToolResult completedToolResult(boolean succeeded, String result, Throwable failure,
+                                           long startedNanos) {
+        if (succeeded) {
+            return new ToolResult(result == null ? "{}" : result, null,
+                    elapsedMillis(startedNanos));
+        }
+        if (containsTimeout(failure)) {
+            return new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis());
+        }
+        return new ToolResult(null, "TOOL_EXECUTION_FAILED", elapsedMillis(startedNanos));
     }
 
     private List<Message> buildHistory(AgentTurnCommand command, long pendingAssistantId) {
@@ -301,6 +374,11 @@ public class AgentOrchestrator {
 
     private static int nullableToken(Integer tokenCount) {
         return tokenCount == null || tokenCount < 0 ? 0 : tokenCount;
+    }
+
+    private static int addTokens(int accumulated, int additional) {
+        long total = (long) accumulated + additional;
+        return total > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
     }
 
     private static long elapsedMillis(long startedNanos) {

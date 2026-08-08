@@ -150,6 +150,7 @@ public class ShoppingToolFactory {
             CartActionPayload payload = new CartActionPayload(productId, skuId, quantity);
             String idempotencyKey = "agent-%d-%d-%d-%d".formatted(
                     context.messageId(), productId, skuId, quantity);
+            context.requireSideEffectAllowed();
             PendingAction action = pendingActions.prepare(context.conversationId(),
                     context.memberId(), payload, idempotencyKey);
             if (action.id() == null) {

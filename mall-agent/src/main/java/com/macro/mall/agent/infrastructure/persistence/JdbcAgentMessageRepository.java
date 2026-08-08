@@ -107,13 +107,21 @@ class JdbcAgentMessageRepository implements AgentMessageRepository {
             throw new IllegalArgumentException("History limit must be between 1 and 100");
         }
         return jdbc.sql("""
-                        SELECT id, conversation_id, role, content_text, structured_content,
-                               prompt_version, model, input_tokens, output_tokens, first_token_ms,
-                               total_latency_ms, error_code, created_at
-                        FROM ai_message
-                        WHERE conversation_id = :conversationId
-                        ORDER BY created_at, id
-                        LIMIT :limit
+                        SELECT recent.id, recent.conversation_id, recent.role,
+                               recent.content_text, recent.structured_content,
+                               recent.prompt_version, recent.model, recent.input_tokens,
+                               recent.output_tokens, recent.first_token_ms,
+                               recent.total_latency_ms, recent.error_code, recent.created_at
+                        FROM (
+                            SELECT id, conversation_id, role, content_text, structured_content,
+                                   prompt_version, model, input_tokens, output_tokens,
+                                   first_token_ms, total_latency_ms, error_code, created_at
+                            FROM ai_message
+                            WHERE conversation_id = :conversationId
+                            ORDER BY created_at DESC, id DESC
+                            LIMIT :limit
+                        ) recent
+                        ORDER BY recent.created_at, recent.id
                         """)
                 .param("conversationId", conversationId)
                 .param("limit", limit)

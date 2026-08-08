@@ -58,9 +58,16 @@ public final class AgentEvents {
     }
 
     public static AgentEvent completed(long conversationId, long messageId, long sequence,
-                                       String traceId, long latencyMs, Instant now) {
+                                       String traceId, long latencyMs, int inputTokens,
+                                       int outputTokens, Instant now) {
+        int safeInput = Math.max(0, inputTokens);
+        int safeOutput = Math.max(0, outputTokens);
+        int total = safeTokenSum(safeInput, safeOutput);
         return event(conversationId, messageId, sequence, AgentEventType.MESSAGE_COMPLETED,
-                traceId, Map.of("status", "COMPLETED", "latencyMs", latencyMs), null, now);
+                traceId, Map.of("status", "COMPLETED", "latencyMs", Math.max(0L, latencyMs),
+                        "usage", Map.of("inputCount", safeInput,
+                                "outputCount", safeOutput,
+                                "totalCount", total)), null, now);
     }
 
     public static AgentEvent failed(long conversationId, long messageId, long sequence,
@@ -73,6 +80,11 @@ public final class AgentEvents {
                                     AgentEventType type, String traceId, Map<String, Object> data,
                                     String code, Instant now) {
         return new AgentEvent(conversationId, messageId, sequence, type, traceId, data, code, now);
+    }
+
+    private static int safeTokenSum(int inputTokens, int outputTokens) {
+        long total = (long) inputTokens + outputTokens;
+        return total > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
     }
 
     private AgentEvents() {

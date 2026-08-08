@@ -285,6 +285,38 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void prepareAlreadyInsidePersistenceReturnsRecoverableResultBeforeAnyTerminalEvent() {
+        when(toolFactory.create(any())).thenAnswer(invocation -> {
+            AgentExecutionContext context = invocation.getArgument(0);
+            return new ToolCallback[] {callback("prepareAddToCart", arguments -> {
+                context.requireSideEffectAllowed();
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return "{\"pendingActionId\":77,\"productId\":10,\"skuId\":101,"
+                        + "\"quantity\":2,\"status\":\"PENDING\"}";
+            })};
+        });
+        when(chatModel.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("call-1", "function", "prepareAddToCart",
+                                "{\"productId\":10,\"skuId\":101,\"quantity\":2}")))
+                        .build()))), text("confirm when ready"));
+        orchestrator = new AgentOrchestrator(chatModel, toolFactory, conversations, messages,
+                toolCalls, events, properties(Duration.ofSeconds(2), Duration.ofMillis(20)),
+                () -> NOW, new AgentResponseAssembler(json));
+
+        List<AgentEvent> result = orchestrator.stream(command()).collectList().block();
+
+        assertThat(result).extracting(AgentEvent::type)
+                .contains(AgentEventType.TOOL_COMPLETED, AgentEventType.ACTION_REQUIRED,
+                        AgentEventType.MESSAGE_COMPLETED)
+                .doesNotContain(AgentEventType.TOOL_FAILED, AgentEventType.MESSAGE_FAILED);
+    }
+
+    @Test
     void clientCancellationDoesNotAbandonAnAlreadyStartedReadOnlyTurn() throws Exception {
         CountDownLatch modelStarted = new CountDownLatch(1);
         CountDownLatch allowModelToFinish = new CountDownLatch(1);
