@@ -194,6 +194,16 @@ class PortalProductCatalogAdapterTest {
         assertThat(result.get(0).attributes()).isEmpty();
     }
 
+    @Test
+    void legacyMissingProductNullDereferenceIsSkippedWithoutStoppingTheBatch() {
+        when(products.detail(1L)).thenThrow(new NullPointerException("legacy missing product"));
+        when(products.detail(2L)).thenReturn(detail(product(2L, "P2", BigDecimal.ONE, 1)));
+
+        List<ProductDetails> result = adapter.details(List.of(1L, 2L));
+
+        assertThat(result).extracting(ProductDetails::productId).containsExactly(2L);
+    }
+
     private static PmsProduct product(Long id, String name, BigDecimal price, Integer stock) {
         PmsProduct product = new PmsProduct();
         product.setId(id);
