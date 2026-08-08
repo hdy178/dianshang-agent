@@ -26,19 +26,28 @@ class QwenChatModelConfigurationTest {
     void missingDashscopeKeyFailsFastWithoutDisclosingAnyValue() {
         runner.run(context -> {
             assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure()).hasMessageContaining("DASHSCOPE_API_KEY")
-                    .hasMessageNotContaining("sk-")
-                    .hasMessageNotContaining("Bearer");
+            assertThat(context.getStartupFailure()).hasRootCauseMessage(
+                    "DASHSCOPE_API_KEY is required");
+            assertThat(rootCause(context.getStartupFailure()).getMessage())
+                    .doesNotContain("sk-", "Bearer");
         });
     }
 
     @Test
     void explicitTestKeyCreatesExactlyOneShoppingChatClient() {
-        runner.withPropertyValues("DASHSCOPE_API_KEY=fake-test-key")
+        runner.withPropertyValues("DASHSCOPE_API_KEY=fake-test-key") // gitleaks:allow -- test-only key
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(ChatClient.class);
                 });
+    }
+
+    private static Throwable rootCause(Throwable failure) {
+        Throwable current = failure;
+        while (current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current;
     }
 
     @Configuration(proxyBeanMethods = false)

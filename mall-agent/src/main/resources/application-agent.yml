@@ -1,0 +1,24 @@
+spring:
+  config:
+    activate:
+      on-profile: "!agent-mock"
+  ai:
+    model:
+      chat: openai
+    openai:
+      api-key: ${DASHSCOPE_API_KEY}
+      base-url: ${DASHSCOPE_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode}
+      chat:
+        completions-path: /v1/chat/completions
+        options:
+          model: ${DASHSCOPE_MODEL:qwen-plus}
+          temperature: 0.2
+mall:
+  agent:
+    model: ${DASHSCOPE_MODEL:qwen-plus}
+    max-tool-calls: ${AGENT_MAX_TOOL_CALLS:5}
+    turn-timeout: ${AGENT_TURN_TIMEOUT:45s}
+    tool-timeout: ${AGENT_TOOL_TIMEOUT:3s}
+    pending-action-ttl: ${AGENT_PENDING_ACTION_TTL:10m}
+    conversation-retention-days: ${AGENT_RETENTION_DAYS:90}
+    mock-enabled: false
