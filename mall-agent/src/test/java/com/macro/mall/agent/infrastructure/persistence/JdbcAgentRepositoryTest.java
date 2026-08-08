@@ -83,6 +83,20 @@ class JdbcAgentRepositoryTest {
     }
 
     @Test
+    void pendingActionCreatedAtUsesInjectedAgentClock() {
+        PendingAction saved = actions.save(pending(1L, 42L, "idem-clock", NOW,
+                Duration.ofMinutes(10)));
+
+        Instant createdAt = jdbc.sql("SELECT created_at FROM ai_pending_action WHERE id = :id")
+                .param("id", saved.id())
+                .query(java.sql.Timestamp.class)
+                .single()
+                .toInstant();
+
+        assertThat(createdAt).isEqualTo(NOW);
+    }
+
+    @Test
     void pendingActionTransitionsRequireOwnerExpectedStatusVersionAndUnexpiredRow() {
         PendingAction saved = actions.save(pending(1L, 42L, "idem-lock", NOW,
                 Duration.ofMinutes(10)));

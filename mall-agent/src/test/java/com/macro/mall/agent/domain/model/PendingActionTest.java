@@ -76,6 +76,33 @@ class PendingActionTest {
     }
 
     @Test
+    void persistedConfirmedActionCanCreateOnlyAHashVerifiedRecoveryCommand() {
+        CartActionPayload payload = new CartActionPayload(100L, 101L, 1);
+        PendingAction recovered = PendingAction.rehydrate(
+                9L, 7L, 42L, payload, PayloadHasher.sha256(payload), "idem-recovery",
+                PendingActionStatus.CONFIRMED, Instant.parse("2026-08-08T10:10:00Z"), null, 1L);
+        PendingAction tampered = PendingAction.rehydrate(
+                9L, 7L, 42L, new CartActionPayload(100L, 999L, 1),
+                PayloadHasher.sha256(payload), "idem-recovery", PendingActionStatus.CONFIRMED,
+                Instant.parse("2026-08-08T10:10:00Z"), null, 1L);
+        PendingAction pending = PendingAction.rehydrate(
+                9L, 7L, 42L, payload, PayloadHasher.sha256(payload), "idem-recovery",
+                PendingActionStatus.PENDING, Instant.parse("2026-08-08T10:10:00Z"), null, 0L);
+
+        ConfirmedCartAction command = recovered.toRecoveryCartAction();
+
+        assertThat(command.memberId()).isEqualTo(42L);
+        assertThat(command.payload()).isEqualTo(payload);
+        assertThat(command.idempotencyKey()).isEqualTo("idem-recovery");
+        assertThatThrownBy(tampered::toRecoveryCartAction)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Action payload does not match hash");
+        assertThatThrownBy(pending::toRecoveryCartAction)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Action is not confirmed");
+    }
+
+    @Test
     void actionCannotBeConfirmedAtOrAfterExpiry() {
         PendingAction pending = PendingAction.create(
                 7L, 42L, new CartActionPayload(100L, 101L, 1),

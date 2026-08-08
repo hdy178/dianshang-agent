@@ -257,20 +257,26 @@ class PendingActionServiceTest {
     }
 
     @Test
-    void executedTransitionConflictStaysStableOnRetryWithoutRepeatingCart() {
+    void confirmedRetryReplaysIdempotentCartReceiptAndFinalizesExecution() {
         when(repository.findOwned(ACTION_ID, MEMBER_ID))
                 .thenReturn(Optional.of(action(PendingActionStatus.PENDING, NOW.plus(TTL), 0L)),
                         Optional.of(action(PendingActionStatus.CONFIRMED, NOW.plus(TTL), 1L)));
         when(repository.markConfirmed(any(), any())).thenReturn(true);
-        when(repository.markExecuted(ACTION_ID, MEMBER_ID, 1L, NOW)).thenReturn(false);
-        when(cartPort.add(any())).thenReturn(new CartMutationResult(88L, 2, false));
+        when(repository.markExecuted(ACTION_ID, MEMBER_ID, 1L, NOW)).thenReturn(false, true);
+        when(cartPort.add(any())).thenReturn(
+                new CartMutationResult(88L, 2, false),
+                new CartMutationResult(88L, 2, true));
 
         assertCodeAndStatus(() -> service.confirm(ACTION_ID, MEMBER_ID),
                 "ACTION_FINALIZATION_CONFLICT", HttpStatus.CONFLICT);
-        assertCodeAndStatus(() -> service.confirm(ACTION_ID, MEMBER_ID),
-                "ACTION_FINALIZATION_CONFLICT", HttpStatus.CONFLICT);
+        ActionConfirmation recovered = service.confirm(ACTION_ID, MEMBER_ID);
 
-        verify(cartPort, times(1)).add(any());
+        assertThat(recovered)
+                .extracting(ActionConfirmation::actionId, ActionConfirmation::cartItemId,
+                        ActionConfirmation::quantity, ActionConfirmation::replayed)
+                .containsExactly(ACTION_ID, 88L, 2, true);
+        verify(cartPort, times(2)).add(any());
+        verify(repository, times(2)).markExecuted(ACTION_ID, MEMBER_ID, 1L, NOW);
         verifyNoInteractions(failureRecorder);
     }
 
