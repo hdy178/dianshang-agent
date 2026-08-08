@@ -69,24 +69,13 @@ public class PortalProductCatalogAdapter implements ProductCatalogPort {
         }
         List<ProductDetails> result = new ArrayList<>(uniqueIds.size());
         for (Long productId : uniqueIds) {
-            PmsPortalProductDetail detail = loadDetail(productId);
+            PmsPortalProductDetail detail = products.detail(productId);
             ProductDetails mapped = PortalProductMapper.details(detail, clock.now());
             if (mapped != null) {
                 result.add(mapped);
             }
         }
         return List.copyOf(result);
-    }
-
-    private PmsPortalProductDetail loadDetail(Long productId) {
-        try {
-            return products.detail(productId);
-        } catch (NullPointerException missingProduct) {
-            // The legacy service dereferences the product before checking a missing primary key.
-            // Treat that narrow legacy absence signal like its equivalent null result; other
-            // persistence and connectivity exceptions still propagate to the Agent boundary.
-            return null;
-        }
     }
 
     private static boolean withinPrice(BigDecimal price, BigDecimal minimum, BigDecimal maximum) {
