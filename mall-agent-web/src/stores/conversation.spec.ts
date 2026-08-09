@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentApiError } from '../api/agent-client'
 import type { AgentSseEvent } from '../api/agent-types'
 import { useConversationStore } from './conversation'
 
@@ -8,7 +9,10 @@ type EventWithoutBase<T> = T extends unknown ? Omit<T, keyof typeof base> & Part
 const event = (value: EventWithoutBase<AgentSseEvent>) => ({ ...base, ...value }) as AgentSseEvent
 
 describe('conversation store reducer', () => {
-  beforeEach(() => setActivePinia(createPinia()))
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    sessionStorage.clear()
+  })
 
   it('accepts sequence zero then ignores duplicate and stale events', () => {
     const store = useConversationStore()
@@ -60,6 +64,82 @@ describe('conversation store reducer', () => {
     expect(store.usage?.totalCount).toBe(5)
     expect(store.terminal).toBe(true)
     expect(store.busy).toBe(false)
+  })
+
+  it('checkpoints only accepted nonterminal events and clears on terminal, stop, selection and new turn', async () => {
+    const store = useConversationStore()
+    store.reduce(event({ type: 'message.started', sequence: 0, status: 'STARTED' }))
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBe('{"version":1,"conversationId":7,"messageId":9,"lastSequence":0}')
+    store.reduce(event({ type: 'message.completed', sequence: 1, status: 'COMPLETED', latencyMs: 2, usage: null }))
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+
+    sessionStorage.setItem('mall.agent.reconnect', 'sentinel')
+    store.abort()
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+    sessionStorage.setItem('mall.agent.reconnect', 'sentinel')
+    store.beginTurn(7)
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it('recovers one explicit suffix without duplicating text, artifacts, tools or user messages', async () => {
+    const replayEvents = vi.fn(async (_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void) => {
+      onEvent(event({ type: 'message.delta', sequence: 2, delta: '重复' }))
+      onEvent(event({ type: 'message.delta', sequence: 5, delta: '续写' }))
+      onEvent(event({ type: 'message.completed', sequence: 6, status: 'COMPLETED', latencyMs: 8, usage: null }))
+    })
+    const store = useConversationStore({ replayEvents } as never)
+    store.activeConversationId = 7
+    store.activeMessageId = 9
+    store.lastSequence = 2
+    store.assistantDraft = '已有'
+    store.messages = [{ id: -1, role: 'USER', content: '帮我选' }]
+    store.interrupted = true
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":7,"messageId":9,"lastSequence":2}')
+
+    await expect(store.recoverInterrupted()).resolves.toBe(true)
+    expect(replayEvents).toHaveBeenCalledWith(7, 9, 2, expect.any(Function), expect.any(AbortSignal))
+    expect(store.assistantDraft).toBe('已有续写')
+    expect(store.messages.filter(message => message.role === 'USER')).toHaveLength(1)
+    expect(store.messages.filter(message => message.role === 'ASSISTANT')).toHaveLength(1)
+    expect(store.messages.at(-1)?.content).toBe('已有续写')
+    expect(store.lastSequence).toBe(6)
+    expect(store.terminal).toBe(true)
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it('ignores a late replay callback after a conversation selection invalidates its generation', async () => {
+    let push!: (value: AgentSseEvent) => void
+    let finish!: () => void
+    const replayEvents = vi.fn((_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void) => {
+      push = onEvent
+      return new Promise<void>(resolve => { finish = resolve })
+    })
+    const client = {
+      replayEvents,
+      getConversation: vi.fn(async () => ({
+        id: 8, title: '新会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
+        createdAt: base.occurredAt, updatedAt: base.occurredAt, messages: [],
+      })),
+    }
+    const store = useConversationStore(client as never)
+    Object.assign(store, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, assistantDraft: '旧', interrupted: true })
+    const recovery = store.recoverInterrupted()
+    await store.selectConversation(8)
+    push(event({ type: 'message.delta', sequence: 3, delta: '迟到' }))
+    finish()
+    await recovery
+    expect(store.activeConversationId).toBe(8)
+    expect(store.assistantDraft).toBe('')
+  })
+
+  it.each([401, 404, 429])('maps recovery HTTP %s safely and allows no uncontrolled second attempt', async status => {
+    const replayEvents = vi.fn(async () => { throw new AgentApiError(status === 429 ? 'RATE_LIMITED' : 'RESOURCE_HIDDEN', status) })
+    const store = useConversationStore({ replayEvents } as never)
+    Object.assign(store, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, assistantDraft: '已有', interrupted: true })
+    await expect(store.recoverInterrupted()).resolves.toBe(false)
+    expect(store.errorCode).toBe(status === 429 ? 'RECOVERY_RATE_LIMITED' : 'RECOVERY_RESTART_REQUIRED')
+    await expect(store.recoverInterrupted()).resolves.toBe(false)
+    expect(replayEvents).toHaveBeenCalledOnce()
   })
 
   it('does not invent a tool run for completion without a matching start', () => {

@@ -146,6 +146,50 @@ describe('agent API client', () => {
     expect(events).toHaveLength(1)
   })
 
+  it('replays an ordered fragmented suffix with GET, cookies and an exact Last-Event-ID', async () => {
+    const source = frame('message.delta', 5, { delta: '续' })
+      + frame('message.completed', 6, { status: 'COMPLETED', latencyMs: 20, usage: null })
+    const encoded = new TextEncoder().encode(source)
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
+      bytesStream([encoded.slice(0, 17), encoded.slice(17, 53), encoded.slice(53)]),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=UTF-8' } },
+    ))
+    const events: AgentSseEvent[] = []
+
+    await createAgentClient({ fetch: fetcher }).replayEvents(7, 9, 4, event => events.push(event))
+
+    const [url, init] = fetcher.mock.calls[0]!
+    expect(url).toBe('/agent/conversations/7/messages/9/events')
+    expect(init).toMatchObject({ method: 'GET', credentials: 'include' })
+    const headers = new Headers(init?.headers)
+    expect(headers.get('Accept')).toBe('text/event-stream')
+    expect(headers.get('Last-Event-ID')).toBe('4')
+    expect(init?.body).toBeUndefined()
+    expect(events.map(event => event.sequence)).toEqual([5, 6])
+  })
+
+  it.each([
+    [0, 1, -1],
+    [1, 0, 0],
+    [1, 1, -1],
+    [1, 1, Number.MAX_SAFE_INTEGER + 1],
+  ])('rejects invalid replay coordinates before fetch (%s, %s, %s)', async (conversationId, messageId, sequence) => {
+    const fetcher = vi.fn()
+    const client = createAgentClient({ fetch: fetcher })
+    await expect(client.replayEvents(conversationId, messageId, sequence, () => undefined))
+      .rejects.toMatchObject({ code: sequence < 0 || sequence > Number.MAX_SAFE_INTEGER ? 'INVALID_LAST_SEQUENCE' : 'INVALID_RESOURCE_ID' })
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it.each([401, 404, 429])('normalizes replay HTTP %s without exposing server messages', async status => {
+    const fetcher = vi.fn(async () => Response.json(
+      { code: status === 429 ? 'RATE_LIMITED' : 'RESOURCE_HIDDEN', message: 'raw sensitive details', traceId: `trace-${status}` },
+      { status },
+    ))
+    await expect(createAgentClient({ fetch: fetcher }).replayEvents(7, 9, 2, () => undefined))
+      .rejects.toMatchObject({ status, traceId: `trace-${status}` })
+  })
+
   it.each([
     ['non-SSE', new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }), 'INVALID_CONTENT_TYPE'],
     ['prefix collision', new Response(frame('message.started', 0, { status: 'STARTED' }), { status: 200, headers: { 'Content-Type': 'text/event-streaming' } }), 'INVALID_CONTENT_TYPE'],
