@@ -170,6 +170,12 @@ class PendingActionTransactionTest {
         }
 
         @Override
+        public Optional<PendingAction> findLatestPendingOwned(long conversationId, long memberId,
+                                                              Instant now) {
+            return Optional.empty();
+        }
+
+        @Override
         public boolean markConfirmed(PendingAction confirmed, Instant now) {
             claimSawTransaction &= TransactionSynchronizationManager.isActualTransactionActive();
             return true;

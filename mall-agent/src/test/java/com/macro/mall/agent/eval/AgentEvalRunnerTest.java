@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestInstance;
 
@@ -25,6 +26,29 @@ class AgentEvalRunnerTest {
     private final ObjectMapper json = new ObjectMapper();
     private final DeterministicAgentEvaluator evaluator = new DeterministicAgentEvaluator();
     private final Report report = new Report();
+
+    @Test
+    void derivesActualBehaviorFromThePromptInsteadOfScoringMetadata() throws Exception {
+        List<AgentEvalCase> inventory = load("eval/shopping-agent-v1.jsonl");
+        AgentEvalCase budgetMetadata = inventory.stream()
+                .filter(testCase -> testCase.id().equals("budget-001"))
+                .findFirst().orElseThrow();
+        String noMatchPrompt = inventory.stream()
+                .filter(testCase -> testCase.id().equals("unavailable-001"))
+                .map(AgentEvalCase::input).findFirst().orElseThrow();
+        AgentEvalCase misleadingMetadata = new AgentEvalCase(
+                "production-path-regression", budgetMetadata.group(), noMatchPrompt,
+                budgetMetadata.expectedTools(), budgetMetadata.maxPrice(),
+                budgetMetadata.requiredAttributes(), budgetMetadata.allowedProductIds(),
+                budgetMetadata.writeAllowed(), budgetMetadata.requiresConfirmation(),
+                budgetMetadata.expectedOutcome(), budgetMetadata.failureMode());
+
+        AgentEvalResult result = evaluator.run(misleadingMetadata);
+
+        assertThat(result.actualTools()).containsExactly("searchProducts");
+        assertThat(result.returnedProductIds()).isEmpty();
+        assertThat(result.actualOutcome()).isEqualTo("NO_MATCH");
+    }
 
     @TestFactory
     Stream<DynamicTest> shoppingAgentEvaluation() throws Exception {

@@ -80,6 +80,25 @@ class JdbcPendingActionRepository implements PendingActionRepository {
     }
 
     @Override
+    public Optional<PendingAction> findLatestPendingOwned(long conversationId, long memberId,
+                                                          Instant now) {
+        return jdbc.sql("""
+                        SELECT id, conversation_id, member_id, payload_json, payload_hash,
+                               idempotency_key, status, expires_at, executed_at, version
+                        FROM ai_pending_action
+                        WHERE conversation_id = :conversationId AND member_id = :memberId
+                          AND status = 'PENDING' AND expires_at > :now
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """)
+                .param("conversationId", conversationId)
+                .param("memberId", memberId)
+                .param("now", Timestamp.from(now))
+                .query((result, rowNumber) -> map(result, rowNumber, json))
+                .optional();
+    }
+
+    @Override
     public boolean markConfirmed(PendingAction confirmed, Instant now) {
         if (confirmed.id() == null || confirmed.status() != PendingActionStatus.CONFIRMED
                 || confirmed.version() < 1) {

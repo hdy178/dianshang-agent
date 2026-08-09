@@ -24,14 +24,18 @@
             p.sub_title subTitle,
             p.price price,
             p.pic pic,
+            p.publish_status publishStatus,
+            p.delete_status deleteStatus,
             p.product_attribute_category_id productAttributeCategoryId,
             p.stock stock,
             pa.id attr_id,
             pa.`name` attr_name,
             ps.id sku_id,
+            ps.product_id sku_product_id,
             ps.sku_code sku_code,
             ps.price sku_price,
             ps.stock sku_stock,
+            ps.lock_stock sku_lock_stock,
             ps.pic sku_pic
         FROM
             pms_product p

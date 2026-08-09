@@ -1,6 +1,7 @@
 package com.macro.mall.agent.api;
 
 import com.macro.mall.agent.api.dto.AgentApiModels.ActionConfirmationResponse;
+import com.macro.mall.agent.api.dto.AgentApiModels.PendingActionResponse;
 import com.macro.mall.agent.application.AgentApplicationException;
 import com.macro.mall.agent.application.PendingActionService;
 import com.macro.mall.agent.domain.port.CurrentMemberPort;
@@ -8,7 +9,9 @@ import com.macro.mall.common.api.CommonResult;
 import jakarta.validation.constraints.Positive;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -30,6 +33,15 @@ public class AgentActionController {
             @PathVariable @Positive long actionId) {
         return CommonResult.success(ActionConfirmationResponse.from(
                 actions.confirm(actionId, memberId())));
+    }
+
+    @GetMapping("/pending")
+    public CommonResult<PendingActionResponse> pending(
+            @RequestParam @Positive long conversationId) {
+        PendingActionResponse response = actions.pending(conversationId, memberId())
+                .map(PendingActionResponse::from)
+                .orElse(null);
+        return CommonResult.success(response);
     }
 
     @PostMapping("/{actionId}/cancel")

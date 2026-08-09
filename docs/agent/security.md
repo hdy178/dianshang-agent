@@ -14,12 +14,14 @@
 | --- | --- |
 | Prompt injection requests hidden prompts or private data | System policy, six-tool allowlist, reduced tool results and no arbitrary retrieval tool |
 | Forged member identity | No identity fields in API/tool schemas; owner is read from the security context |
+| Browser credential exposure | Production JWT is held in memory only, attached to REST/SSE requests and cleared on authentication failure; it is never persisted by the Agent UI |
 | Cross-owner conversation/action access | Owner-scoped repository queries return the same not-found behavior |
+| Concurrent turns across application instances | A database-backed expiring lease serializes each conversation from message persistence through model/tool completion; release is owner-token scoped |
 | Unconfirmed purchase | `prepareAddToCart` creates a pending action only; confirm is a separate authenticated API |
-| Duplicate cart write | Transactional claim plus unique idempotent receipt; replay returns the original result |
-| Stale or replayed SSE | Persist-before-send sequence, `Last-Event-ID`, monotonic client acceptance |
+| Duplicate or stale cart write | Transactional claim, authoritative product/SKU/stock revalidation and unique idempotent receipt; replay returns the original result |
+| Stale or replayed SSE | Persist-before-send sequence, suffix replay for live disconnects, full replay after reload, monotonic client acceptance |
 | Tool/model outage | Bounded executors, timeouts, cancellation, separate circuit breakers and explicit degraded metrics |
-| Request abuse | 20 requests/member/minute and 60 requests/IP/minute; Redis atomic Lua with measured local fallback |
+| Request abuse | Servlet security-chain enforcement after JWT authentication; 20 requests/member/minute and 60 requests/IP/minute using Redis atomic Lua with measured local fallback |
 | XSS from model/catalog text | Vue text rendering, structured artifacts and Playwright hostile-string tests |
 | Secret disclosure | Environment-only model key, non-secret `.env.example`, Gitleaks full-history CI scan |
 | Sensitive observability tags | Metrics use bounded status/tool/model tags; no member, conversation, address or prompt values |
@@ -30,7 +32,7 @@
 
 ## Data And Retention
 
-The Agent stores conversations, messages, reduced structured artifacts, tool audit records, feedback, pending actions and cart receipts. The default conversation retention setting is 90 days. Preference storage is consent-based and can be deleted through `DELETE /agent/preferences`.
+The Agent stores conversations, messages, reduced structured artifacts, tool audit records, feedback, pending actions and cart receipts. The default conversation retention setting is 90 days. Preference storage is consent-based and can be deleted through `DELETE /agent/preferences`. The browser stores only non-secret recovery identifiers; it does not persist JWTs, generated response text or sensitive tool payloads.
 
 Addresses, phone numbers and payment data are outside the Agent tool contract. Logs and metrics must not contain prompt bodies, JWTs, API keys or raw member IDs. Evaluation runs use synthetic inputs only.
 

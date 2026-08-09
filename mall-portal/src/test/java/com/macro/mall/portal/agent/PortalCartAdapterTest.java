@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.macro.mall.agent.application.AgentApplicationException;
@@ -14,11 +15,14 @@ import com.macro.mall.agent.domain.model.CommerceModels.CartMutationResult;
 import com.macro.mall.agent.domain.model.ConfirmedCartAction;
 import com.macro.mall.agent.domain.model.PendingAction;
 import com.macro.mall.model.OmsCartItem;
+import com.macro.mall.model.PmsSkuStock;
 import com.macro.mall.model.UmsMember;
+import com.macro.mall.portal.domain.CartProduct;
 import com.macro.mall.portal.service.OmsCartItemService;
 import com.macro.mall.portal.service.UmsMemberService;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -52,6 +56,8 @@ class PortalCartAdapterTest {
                 + "CONSTRAINT uk_ai_cart_execution UNIQUE(member_id,idempotency_key))");
         carts = mock(OmsCartItemService.class);
         members = mock(UmsMemberService.class);
+        when(carts.getCartProduct(10L)).thenReturn(product(10L, 1, 0,
+                sku(11L, 10L, 10, 0)));
         adapter = new PortalCartAdapter(carts, members, dataSource,
                 new DataSourceTransactionManager(dataSource));
     }
@@ -62,11 +68,14 @@ class PortalCartAdapterTest {
         when(carts.add(any())).thenReturn(1);
 
         CartMutationResult first = adapter.add(action(42L, 10L, 11L, 2, "idem-1"));
+        when(carts.getCartProduct(10L)).thenReturn(product(10L, 0, 0,
+                sku(11L, 10L, 0, 0)));
         CartMutationResult replay = adapter.add(action(42L, 10L, 11L, 2, "idem-1"));
 
         assertThat(first).isEqualTo(new CartMutationResult(null, 2, false));
         assertThat(replay).isEqualTo(new CartMutationResult(null, 2, true));
         verify(carts, times(1)).add(any(OmsCartItem.class));
+        verify(carts, times(1)).getCartProduct(10L);
         assertThat(jdbc.queryForObject("SELECT status FROM ai_cart_execution", String.class))
                 .isEqualTo("COMPLETED");
     }
@@ -90,6 +99,88 @@ class PortalCartAdapterTest {
         assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 1, "idem-1")))
                 .isInstanceOf(AgentApplicationException.class)
                 .hasMessage("CART_OWNER_MISMATCH");
+        verify(carts, times(0)).add(any());
+        verifyNoInteractions(carts);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_cart_execution", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void rejectsUnpublishedProductBeforeCartMutation() {
+        authenticate(42L);
+        when(carts.getCartProduct(10L)).thenReturn(product(10L, 0, 0,
+                sku(11L, 10L, 10, 0)));
+
+        assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 1, "unpublished")))
+                .isInstanceOf(AgentApplicationException.class)
+                .hasMessage("CART_PRODUCT_UNAVAILABLE");
+
+        verify(carts, times(0)).add(any());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_cart_execution", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void rejectsDeletedProductBeforeCartMutation() {
+        authenticate(42L);
+        when(carts.getCartProduct(10L)).thenReturn(product(10L, 1, 1,
+                sku(11L, 10L, 10, 0)));
+
+        assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 1, "deleted")))
+                .isInstanceOf(AgentApplicationException.class)
+                .hasMessage("CART_PRODUCT_UNAVAILABLE");
+
+        verify(carts, times(0)).add(any());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_cart_execution", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void rejectsSkuOwnedByAnotherProductBeforeCartMutation() {
+        authenticate(42L);
+        when(carts.getCartProduct(10L)).thenReturn(product(10L, 1, 0,
+                sku(11L, 99L, 10, 0)));
+
+        assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 1, "wrong-sku-owner")))
+                .isInstanceOf(AgentApplicationException.class)
+                .hasMessage("CART_SKU_UNAVAILABLE");
+
+        verify(carts, times(0)).add(any());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_cart_execution", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void rejectsQuantityAboveStockRemainingAfterLocks() {
+        authenticate(42L);
+        when(carts.getCartProduct(10L)).thenReturn(product(10L, 1, 0,
+                sku(11L, 10L, 4, 3)));
+
+        assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 2, "insufficient-stock")))
+                .isInstanceOf(AgentApplicationException.class)
+                .hasMessage("CART_STOCK_UNAVAILABLE");
+
+        verify(carts, times(0)).add(any());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_cart_execution", Long.class))
+                .isZero();
+    }
+
+    @Test
+    void includesExistingSkuQuantityWhenCheckingAvailableStock() {
+        authenticate(42L);
+        OmsCartItem existing = new OmsCartItem();
+        existing.setProductId(10L);
+        existing.setProductSkuId(11L);
+        existing.setQuantity(5);
+        when(carts.list(42L)).thenReturn(List.of(existing));
+        when(carts.getCartProduct(10L)).thenReturn(product(10L, 1, 0,
+                sku(11L, 10L, 6, 0)));
+
+        assertThatThrownBy(() -> adapter.add(action(42L, 10L, 11L, 2,
+                "existing-quantity")))
+                .isInstanceOf(AgentApplicationException.class)
+                .hasMessage("CART_STOCK_UNAVAILABLE");
+
         verify(carts, times(0)).add(any());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_cart_execution", Long.class))
                 .isZero();
@@ -156,6 +247,25 @@ class PortalCartAdapterTest {
     private static DataIntegrityViolationException duplicateFailure(String state, int code) {
         return new DataIntegrityViolationException("legacy cart constraint",
                 new SQLException("duplicate", state, code));
+    }
+
+    private static CartProduct product(long id, int publishStatus, int deleteStatus,
+                                       PmsSkuStock... stocks) {
+        CartProduct product = new CartProduct();
+        product.setId(id);
+        product.setPublishStatus(publishStatus);
+        product.setDeleteStatus(deleteStatus);
+        product.setSkuStockList(List.of(stocks));
+        return product;
+    }
+
+    private static PmsSkuStock sku(long id, long productId, int stock, int lockStock) {
+        PmsSkuStock sku = new PmsSkuStock();
+        sku.setId(id);
+        sku.setProductId(productId);
+        sku.setStock(stock);
+        sku.setLockStock(lockStock);
+        return sku;
     }
 
     private void authenticate(long memberId) {

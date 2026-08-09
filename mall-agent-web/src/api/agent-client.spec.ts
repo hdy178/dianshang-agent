@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   AgentApiError,
   AgentProtocolError,
+  authenticateAgentMember,
+  clearAgentAccessToken,
   consumeAgentStream,
   createAgentClient,
 } from './agent-client'
@@ -130,6 +132,48 @@ describe('consumeAgentStream', () => {
 })
 
 describe('agent API client', () => {
+  it('authenticates against Portal and keeps the returned bearer token in memory only', async () => {
+    localStorage.clear()
+    sessionStorage.clear()
+    const loginFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({
+      code: 200, message: 'success', data: { token: 'signed.jwt-token', tokenHead: 'Bearer ' },
+    }))
+
+    await authenticateAgentMember('member', 'secret', { fetch: loginFetch })
+
+    const [url, init] = loginFetch.mock.calls[0]!
+    expect(url).toBe('/sso/login')
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' })
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/x-www-form-urlencoded;charset=UTF-8')
+    expect(String(init?.body)).toBe('username=member&password=secret')
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+
+    const apiFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ code: 200, message: 'success', data: { items: [], page: 0, size: 20, hasNext: false } }))
+    await createAgentClient({ fetch: apiFetch }).listConversations()
+    expect(new Headers(apiFetch.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer signed.jwt-token')
+    clearAgentAccessToken()
+  })
+
+  it('injects the current bearer credential into REST, live SSE and replay requests', async () => {
+    let accessToken = 'first-token'
+    const queue = [
+      Response.json({ code: 200, message: 'success', data: { items: [], page: 0, size: 20, hasNext: false } }),
+      new Response(frame('message.started', 0, { status: 'STARTED' }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+      new Response(frame('message.completed', 1, { status: 'COMPLETED', latencyMs: 1, usage: null }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    ]
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => queue.shift()!)
+    const client = createAgentClient({ fetch: fetcher, accessToken: () => accessToken })
+
+    await client.listConversations()
+    accessToken = 'rotated-token'
+    await client.streamMessage(7, '帮我选', () => undefined)
+    await client.replayEvents(7, 9, 0, () => undefined)
+
+    expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('Authorization')))
+      .toEqual(['Bearer first-token', 'Bearer rotated-token', 'Bearer rotated-token'])
+  })
+
   it('POSTs streaming messages with cookies and no client identity', async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
       textStream(frame('message.started', 0, { status: 'STARTED' })),
@@ -168,16 +212,28 @@ describe('agent API client', () => {
     expect(events.map(event => event.sequence)).toEqual([5, 6])
   })
 
+  it('replays an interrupted response from the beginning when no local prefix exists', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
+      frame('message.delta', 0, { delta: '完整前缀' }),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    ))
+
+    await createAgentClient({ fetch: fetcher }).replayEvents(7, 9, -1, () => undefined)
+
+    const headers = new Headers(fetcher.mock.calls[0]?.[1]?.headers)
+    expect(headers.has('Last-Event-ID')).toBe(false)
+  })
+
   it.each([
     [0, 1, -1],
     [1, 0, 0],
-    [1, 1, -1],
+    [1, 1, -2],
     [1, 1, Number.MAX_SAFE_INTEGER + 1],
   ])('rejects invalid replay coordinates before fetch (%s, %s, %s)', async (conversationId, messageId, sequence) => {
     const fetcher = vi.fn()
     const client = createAgentClient({ fetch: fetcher })
     await expect(client.replayEvents(conversationId, messageId, sequence, () => undefined))
-      .rejects.toMatchObject({ code: sequence < 0 || sequence > Number.MAX_SAFE_INTEGER ? 'INVALID_LAST_SEQUENCE' : 'INVALID_RESOURCE_ID' })
+      .rejects.toMatchObject({ code: sequence < -1 || sequence > Number.MAX_SAFE_INTEGER ? 'INVALID_LAST_SEQUENCE' : 'INVALID_RESOURCE_ID' })
     expect(fetcher).not.toHaveBeenCalled()
   })
 
@@ -255,6 +311,20 @@ describe('agent API client', () => {
       '/agent/conversations', '/agent/conversations?page=0&size=20', '/agent/conversations/1',
       '/agent/conversations/1', '/agent/actions/5/confirm', '/agent/actions/5/cancel',
     ])
+  })
+
+  it('loads the authoritative current pending action instead of trusting message history', async () => {
+    const expiresAt = '2026-08-09T02:02:03Z'
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({
+      code: 200, message: 'success', data: {
+        pendingActionId: 9, productId: 101, skuId: 202, quantity: 1,
+        actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt,
+      },
+    }))
+
+    await expect(createAgentClient({ fetch: fetcher }).getPendingAction(7))
+      .resolves.toMatchObject({ pendingActionId: 9, productId: 101 })
+    expect(fetcher.mock.calls[0]?.[0]).toBe('/agent/actions/pending?conversationId=7')
   })
 
   it('rejects unsafe ids, pagination and malformed REST envelopes before use', async () => {

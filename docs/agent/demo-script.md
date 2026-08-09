@@ -2,7 +2,7 @@
 
 ## 1. Start
 
-Set `JAVA_HOME` to JDK 17, then run `scripts/start-agent-local.ps1`. With no `DASHSCOPE_API_KEY`, the backend selects `local,agent-mock`. Start the web workbench with `pnpm --dir mall-agent-web dev`.
+Set `JAVA_HOME` to JDK 17, then run `scripts/start-agent-local.ps1`. With no `DASHSCOPE_API_KEY`, the backend selects `local,agent-mock`. Start the web workbench with `pnpm --dir mall-agent-web dev`. The local mock UI is keyless; production runtime first presents the Portal member login and keeps its bearer token only in memory.
 
 ## 2. Recommendation
 
@@ -12,11 +12,11 @@ Show the streamed response, product cards, comparison table and the `searchProdu
 
 ## 3. Safe Cart Action
 
-Ask to add the recommended item to the cart. Show the pending action, expiry and separate Confirm/Cancel controls. Confirm once, then repeat the confirm request and show the replayed receipt instead of a second mutation.
+Ask to add the recommended item to the cart. Show the pending action, expiry and separate Confirm/Cancel controls. Refresh or switch away and back to show that the current pending action is restored from the owner-scoped pending-action endpoint. Confirm once, then repeat the confirm request and show the replayed receipt instead of a second mutation.
 
 ## 4. Recovery
 
-Use the Playwright disconnect scenario or interrupt a stream. Show that existing text remains, then select Recover. The client sends `Last-Event-ID` and applies only the missing suffix.
+Use the Playwright disconnect scenario or interrupt a stream. Show that existing text remains, then select Recover. A live recovery sends `Last-Event-ID` and applies only the missing suffix. A page reload omits the header and rebuilds the complete response from persisted events.
 
 ## 5. Operations
 

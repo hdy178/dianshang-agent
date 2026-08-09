@@ -2,6 +2,8 @@
 
 All endpoints are under `/agent`. Member identity is taken from the authenticated Portal security context; request bodies never accept `memberId`.
 
+Production browser sessions authenticate through `POST /sso/login`. The web client keeps the returned bearer token in module memory only and attaches it to every Agent REST, live SSE and replay request. Refreshing the page requires signing in again; JWTs are never written to local or session storage.
+
 Normal JSON responses use the existing `CommonResult<T>` envelope. Errors use a stable `code`, a safe `message` and a `traceId`. Internal exception messages and stack traces are not returned.
 
 ## Endpoints
@@ -14,6 +16,7 @@ Normal JSON responses use the existing `CommonResult<T>` envelope. Errors use a 
 | `DELETE` | `/agent/conversations/{id}` | Soft-delete one owner-scoped conversation |
 | `POST` | `/agent/conversations/{id}/messages` | Start a turn and stream SSE; body `{ "content": "..." }` |
 | `GET` | `/agent/conversations/{id}/messages/{messageId}/events` | Replay persisted SSE after `Last-Event-ID` |
+| `GET` | `/agent/actions/pending?conversationId={id}` | Read the latest unexpired owner-scoped pending action |
 | `POST` | `/agent/actions/{actionId}/confirm` | Confirm one owner-scoped pending cart action |
 | `POST` | `/agent/actions/{actionId}/cancel` | Cancel one owner-scoped pending action |
 | `PUT` | `/agent/preferences/consent` | Enable/disable consented shopping preferences |
@@ -37,7 +40,7 @@ Each event has an SSE `id`, an event name and JSON data containing `type`, `sequ
 | `message.completed` | total latency and token usage |
 | `message.failed` | stable error code |
 
-Clients must ignore duplicate/regressing IDs, persist the latest accepted ID and replay after interruption. They must not concatenate a replayed event that has already been applied.
+Clients must ignore duplicate/regressing IDs and persist the latest accepted ID. A live disconnect replays only the missing suffix with `Last-Event-ID`. After a page reload, the client deliberately omits `Last-Event-ID` and rebuilds the response from event zero because assistant text is not persisted in browser storage. It must not concatenate an event that has already been applied.
 
 ## Validation And Errors
 

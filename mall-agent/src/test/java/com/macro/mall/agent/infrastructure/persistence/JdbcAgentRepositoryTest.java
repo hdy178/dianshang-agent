@@ -109,6 +109,26 @@ class JdbcAgentRepositoryTest {
     }
 
     @Test
+    void latestPendingLookupEnforcesOwnerConversationStatusAndExpiry() {
+        PendingAction first = actions.save(pending(1L, 42L, "idem-first", NOW,
+                Duration.ofMinutes(10)));
+        PendingAction latest = actions.save(pending(1L, 42L, "idem-latest", NOW,
+                Duration.ofMinutes(10)));
+        actions.save(pending(1L, 99L, "idem-other", NOW, Duration.ofMinutes(10)));
+
+        assertThat(actions.findLatestPendingOwned(1L, 42L, NOW.plusSeconds(1)))
+                .get().extracting(PendingAction::id).isEqualTo(latest.id());
+        assertThat(actions.markCancelled(latest.id(), 42L, latest.version(),
+                NOW.plusSeconds(2))).isTrue();
+        assertThat(actions.findLatestPendingOwned(1L, 42L, NOW.plusSeconds(3)))
+                .get().extracting(PendingAction::id).isEqualTo(first.id());
+        assertThat(actions.findLatestPendingOwned(1L, 99L, NOW.plusSeconds(3)))
+                .get().extracting(PendingAction::memberId).isEqualTo(99L);
+        assertThat(actions.findLatestPendingOwned(1L, 42L, NOW.plus(Duration.ofMinutes(11))))
+                .isEmpty();
+    }
+
+    @Test
     void pendingActionTransitionsRequireOwnerExpectedStatusVersionAndUnexpiredRow() {
         PendingAction saved = actions.save(pending(1L, 42L, "idem-lock", NOW,
                 Duration.ofMinutes(10)));

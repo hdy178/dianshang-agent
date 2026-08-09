@@ -10,6 +10,9 @@ public interface PendingActionRepository {
 
     Optional<PendingAction> findOwned(long id, long memberId);
 
+    Optional<PendingAction> findLatestPendingOwned(long conversationId, long memberId,
+                                                   Instant now);
+
     boolean markConfirmed(PendingAction confirmed, Instant now);
 
     boolean markExecuted(long id, long memberId, long expectedVersion, Instant now);

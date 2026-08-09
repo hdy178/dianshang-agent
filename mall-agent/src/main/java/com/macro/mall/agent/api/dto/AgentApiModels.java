@@ -10,6 +10,7 @@ import com.macro.mall.agent.application.AgentConversationService.ConversationPag
 import com.macro.mall.agent.domain.model.AgentMessage;
 import com.macro.mall.agent.domain.model.CommerceModels.MemberPreferences;
 import com.macro.mall.agent.domain.model.Conversation;
+import com.macro.mall.agent.domain.model.PendingAction;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
@@ -141,6 +142,16 @@ public final class AgentApiModels {
         public static ActionConfirmationResponse from(ActionConfirmation value) {
             return new ActionConfirmationResponse(value.actionId(), value.cartItemId(),
                     value.quantity(), value.replayed());
+        }
+    }
+
+    public record PendingActionResponse(long pendingActionId, long productId, long skuId,
+                                        int quantity, String actionType, String status,
+                                        Instant expiresAt) {
+        public static PendingActionResponse from(PendingAction value) {
+            return new PendingActionResponse(value.id(), value.payload().productId(),
+                    value.payload().skuId(), value.payload().quantity(), "ADD_TO_CART",
+                    value.status().name(), value.expiresAt());
         }
     }
 

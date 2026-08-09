@@ -6,7 +6,9 @@ import com.macro.mall.agent.domain.model.CommerceModels.CartMutationResult;
 import com.macro.mall.agent.domain.model.ConfirmedCartAction;
 import com.macro.mall.agent.domain.port.CartPort;
 import com.macro.mall.model.OmsCartItem;
+import com.macro.mall.model.PmsSkuStock;
 import com.macro.mall.model.UmsMember;
+import com.macro.mall.portal.domain.CartProduct;
 import com.macro.mall.portal.service.OmsCartItemService;
 import com.macro.mall.portal.service.UmsMemberService;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +19,7 @@ import java.time.Instant;
 import java.time.Clock;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.springframework.context.annotation.Profile;
@@ -92,6 +95,7 @@ public class PortalCartAdapter implements CartPort {
             }
             throw reservationFailure;
         }
+        validateAuthoritativeAvailability(action.memberId(), action.payload());
         OmsCartItem item = new OmsCartItem();
         item.setMemberId(action.memberId());
         item.setProductId(action.payload().productId());
@@ -122,6 +126,37 @@ public class PortalCartAdapter implements CartPort {
             throw AgentApplicationException.serviceUnavailable("CART_RECEIPT_UNAVAILABLE");
         }
         return new CartMutationResult(item.getId(), action.payload().quantity(), false);
+    }
+
+    private void validateAuthoritativeAvailability(long memberId, CartActionPayload payload) {
+        CartProduct product = carts.getCartProduct(payload.productId());
+        if (product == null || !Objects.equals(product.getId(), payload.productId())
+                || !Integer.valueOf(1).equals(product.getPublishStatus())
+                || !Integer.valueOf(0).equals(product.getDeleteStatus())) {
+            throw AgentApplicationException.conflict("CART_PRODUCT_UNAVAILABLE");
+        }
+        PmsSkuStock sku = product.getSkuStockList() == null ? null
+                : product.getSkuStockList().stream()
+                        .filter(candidate -> Objects.equals(candidate.getId(), payload.skuId())
+                                && Objects.equals(candidate.getProductId(), payload.productId()))
+                        .findFirst().orElse(null);
+        if (sku == null) {
+            throw AgentApplicationException.conflict("CART_SKU_UNAVAILABLE");
+        }
+        int stock = sku.getStock() == null ? 0 : sku.getStock();
+        int locked = sku.getLockStock() == null ? 0 : sku.getLockStock();
+        java.util.List<OmsCartItem> existingItems = carts.list(memberId);
+        long existingQuantity = existingItems == null ? 0L : existingItems.stream()
+                .filter(Objects::nonNull)
+                .filter(item -> Objects.equals(item.getProductId(), payload.productId())
+                        && Objects.equals(item.getProductSkuId(), payload.skuId()))
+                .map(OmsCartItem::getQuantity)
+                .filter(Objects::nonNull)
+                .mapToLong(quantity -> Math.max(0, quantity))
+                .sum();
+        if ((long) stock - locked < existingQuantity + payload.quantity()) {
+            throw AgentApplicationException.conflict("CART_STOCK_UNAVAILABLE");
+        }
     }
 
     private CartMutationResult replay(ConfirmedCartAction action, String expectedHash) {

@@ -4,6 +4,7 @@ import com.macro.mall.agent.domain.model.PendingAction;
 import com.macro.mall.agent.domain.model.PendingActionStatus;
 import com.macro.mall.agent.domain.port.PendingActionRepository;
 import java.time.Instant;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +20,12 @@ public class PendingActionTransactionCoordinator {
     @Transactional
     public PendingAction save(PendingAction action) {
         return repository.save(action);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<PendingAction> findLatestPendingOwned(long conversationId, long memberId,
+                                                          Instant now) {
+        return repository.findLatestPendingOwned(conversationId, memberId, now);
     }
 
     @Transactional

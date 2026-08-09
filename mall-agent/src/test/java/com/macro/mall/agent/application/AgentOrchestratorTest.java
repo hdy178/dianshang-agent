@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +25,7 @@ import com.macro.mall.agent.domain.port.AgentEventRepository;
 import com.macro.mall.agent.domain.port.AgentMessageRepository;
 import com.macro.mall.agent.domain.port.AgentToolCallRepository;
 import com.macro.mall.agent.domain.port.ConversationRepository;
+import com.macro.mall.agent.domain.port.ConversationTurnLeasePort;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -45,7 +47,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -120,7 +124,30 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void acquiresAndReleasesCrossInstanceLeaseForTheWholeTurn() {
+        ConversationTurnLeasePort leases = mock(ConversationTurnLeasePort.class);
+        ConversationTurnLeasePort.Lease lease = mock(ConversationTurnLeasePort.Lease.class);
+        when(leases.acquire(7L, Duration.ofSeconds(45), Duration.ofSeconds(50)))
+                .thenReturn(lease);
+        orchestrator.configureConversationTurnLeasePort(leases);
+        when(chatModel.stream(any(Prompt.class))).thenReturn(response(text("done")));
+
+        StepVerifier.create(orchestrator.stream(command()))
+                .thenConsumeWhile(event -> true)
+                .verifyComplete();
+
+        InOrder order = inOrder(conversations, leases, messages, chatModel, lease);
+        order.verify(conversations).findOwned(7L, 42L);
+        order.verify(leases).acquire(7L, Duration.ofSeconds(45), Duration.ofSeconds(50));
+        order.verify(messages, times(2)).append(any());
+        order.verify(chatModel).stream(any(Prompt.class));
+        order.verify(lease).close();
+    }
+
+    @Test
     void rejectsConversationOwnedByAnotherMemberBeforeAnyPersistenceOrModelCall() {
+        ConversationTurnLeasePort leases = mock(ConversationTurnLeasePort.class);
+        orchestrator.configureConversationTurnLeasePort(leases);
         when(conversations.findOwned(7L, 99L)).thenReturn(Optional.empty());
 
         StepVerifier.create(orchestrator.stream(new AgentTurnCommand(7L, 99L, "find a phone")))
@@ -133,6 +160,7 @@ class AgentOrchestratorTest {
 
         verify(messages, never()).append(any());
         verify(chatModel, never()).stream(any(Prompt.class));
+        verifyNoInteractions(leases);
     }
 
     @Test
@@ -555,6 +583,86 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    void sameConversationTurnWaitsForCompletedAssistantBeforeBuildingItsPrompt()
+            throws Exception {
+        List<AgentMessage> storedMessages = Collections.synchronizedList(new ArrayList<>());
+        AtomicLong messageIds = new AtomicLong(200L);
+        doAnswer(invocation -> {
+            AgentMessage saved = withId(invocation.getArgument(0),
+                    messageIds.incrementAndGet());
+            storedMessages.add(saved);
+            return saved;
+        }).when(messages).append(any());
+        doAnswer(invocation -> {
+            long messageId = invocation.getArgument(0);
+            String content = invocation.getArgument(1);
+            synchronized (storedMessages) {
+                for (int index = 0; index < storedMessages.size(); index++) {
+                    AgentMessage message = storedMessages.get(index);
+                    if (message.id() != null && message.id() == messageId) {
+                        storedMessages.set(index, withContent(message, content));
+                        break;
+                    }
+                }
+            }
+            return null;
+        }).when(messages).completeAssistant(anyLong(), anyString(), anyString(), anyInt(),
+                anyInt(), anyLong(), anyLong());
+        when(messages.findConversationHistory(7L, 40)).thenAnswer(invocation -> {
+            synchronized (storedMessages) {
+                return List.copyOf(storedMessages);
+            }
+        });
+
+        CountDownLatch firstModelStarted = new CountDownLatch(1);
+        CountDownLatch secondModelStarted = new CountDownLatch(1);
+        CountDownLatch releaseFirstModel = new CountDownLatch(1);
+        AtomicLong modelCalls = new AtomicLong();
+        when(chatModel.stream(any(Prompt.class))).thenAnswer(invocation -> {
+            if (modelCalls.incrementAndGet() == 1L) {
+                firstModelStarted.countDown();
+                releaseFirstModel.await(1, TimeUnit.SECONDS);
+                return response(text("first answer"));
+            }
+            secondModelStarted.countDown();
+            return response(text("second answer"));
+        });
+
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        Future<List<AgentEvent>> first = callers.submit(() -> orchestrator.stream(
+                new AgentTurnCommand(7L, 42L, "first question")).collectList().block());
+        assertThat(firstModelStarted.await(1, TimeUnit.SECONDS)).isTrue();
+        Future<List<AgentEvent>> second = callers.submit(() -> orchestrator.stream(
+                new AgentTurnCommand(7L, 42L, "second question")).collectList().block());
+
+        boolean secondStartedBeforeFirstCompleted;
+        try {
+            secondStartedBeforeFirstCompleted = secondModelStarted.await(200,
+                    TimeUnit.MILLISECONDS);
+        } finally {
+            releaseFirstModel.countDown();
+        }
+        try {
+            assertThat(first.get(2, TimeUnit.SECONDS)).isNotNull();
+            assertThat(second.get(2, TimeUnit.SECONDS)).isNotNull();
+        } finally {
+            callers.shutdownNow();
+        }
+
+        assertThat(secondStartedBeforeFirstCompleted).isFalse();
+        ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel, times(2)).stream(prompts.capture());
+        List<Message> secondInstructions = prompts.getAllValues().get(1).getInstructions();
+        assertThat(secondInstructions).hasSize(4);
+        assertThat(secondInstructions.get(1)).isInstanceOf(UserMessage.class);
+        assertThat(secondInstructions.get(1).getText()).isEqualTo("first question");
+        assertThat(secondInstructions.get(2)).isInstanceOf(AssistantMessage.class);
+        assertThat(secondInstructions.get(2).getText()).isEqualTo("first answer");
+        assertThat(secondInstructions.get(3)).isInstanceOf(UserMessage.class);
+        assertThat(secondInstructions.get(3).getText()).isEqualTo("second question");
+    }
+
+    @Test
     void saturatedManagedExecutionPoolFailsTurnWithStableBusyCode() throws Exception {
         CountDownLatch occupied = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -651,7 +759,7 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    void toolStartedIsObservableBeforeBlockingToolCompletes() {
+    void toolStartedIsObservableBeforeBlockingToolCompletes() throws Exception {
         CountDownLatch toolStarted = new CountDownLatch(1);
         CountDownLatch releaseTool = new CountDownLatch(1);
         when(toolFactory.create(any())).thenReturn(new ToolCallback[] {
@@ -667,7 +775,14 @@ class AgentOrchestratorTest {
         StepVerifier.create(orchestrator.stream(command()))
                 .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_STARTED)
                 .expectNextMatches(event -> event.type() == AgentEventType.TOOL_STARTED)
-                .then(() -> assertThat(toolStarted.getCount()).isZero())
+                .then(() -> {
+                    try {
+                        assertThat(toolStarted.await(1, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError("Interrupted while awaiting tool start", interrupted);
+                    }
+                })
                 .then(releaseTool::countDown)
                 .thenConsumeWhile(event -> event.type() != AgentEventType.MESSAGE_COMPLETED)
                 .expectNextMatches(event -> event.type() == AgentEventType.MESSAGE_COMPLETED)
@@ -792,6 +907,13 @@ class AgentOrchestratorTest {
 
     private static AgentMessage withId(AgentMessage message, long id) {
         return new AgentMessage(id, message.conversationId(), message.role(), message.content(),
+                message.structuredContent(), message.promptVersion(), message.modelName(),
+                message.inputTokens(), message.outputTokens(), message.firstTokenMs(),
+                message.totalLatencyMs(), message.errorCode(), message.createdAt());
+    }
+
+    private static AgentMessage withContent(AgentMessage message, String content) {
+        return new AgentMessage(message.id(), message.conversationId(), message.role(), content,
                 message.structuredContent(), message.promptVersion(), message.modelName(),
                 message.inputTokens(), message.outputTokens(), message.firstTokenMs(),
                 message.totalLatencyMs(), message.errorCode(), message.createdAt());

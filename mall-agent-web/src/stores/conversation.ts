@@ -124,6 +124,16 @@ const internalUseConversationStore = defineStore('agent-conversation', {
             else this.comparison = artifact.comparison
           }
         }
+        const getPendingAction = this.client().getPendingAction
+        if (typeof getPendingAction === 'function') {
+          try {
+            const pending = await getPendingAction.call(this.client(), conversationId)
+            if (this.activeConversationId !== conversationId || this.turnGeneration !== selectionGeneration) return
+            this.pendingAction = pending
+          } catch {
+            this.pendingAction = null
+          }
+        }
         if (preserveCheckpoint) {
           const checkpoint = readAgentCheckpoint()
           const pendingAssistant = checkpoint?.conversationId === conversationId
@@ -134,7 +144,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
             : undefined
           if (checkpoint && pendingAssistant) {
             this.activeMessageId = checkpoint.messageId
-            this.lastSequence = checkpoint.lastSequence
+            this.lastSequence = -1
             this.interrupted = true
           } else clearAgentCheckpoint()
         }
@@ -293,7 +303,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
     },
     async recoverInterrupted(): Promise<boolean> {
       if (this.recovering || this.recoveryAttempted || !this.interrupted || this.activeConversationId === null
-        || this.activeMessageId === null || this.lastSequence < 0) return false
+        || this.activeMessageId === null || this.lastSequence < -1) return false
       const conversationId = this.activeConversationId
       const messageId = this.activeMessageId
       const after = this.lastSequence

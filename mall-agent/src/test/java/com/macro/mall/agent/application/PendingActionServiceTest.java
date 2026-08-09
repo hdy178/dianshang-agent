@@ -79,6 +79,18 @@ class PendingActionServiceTest {
     }
 
     @Test
+    void restoresOnlyTheCurrentOwnerScopedPendingAction() {
+        PendingAction pending = action(PendingActionStatus.PENDING, NOW.plus(TTL), 0L);
+        when(repository.findLatestPendingOwned(CONVERSATION_ID, MEMBER_ID, NOW))
+                .thenReturn(Optional.of(pending));
+
+        assertThat(service.pending(CONVERSATION_ID, MEMBER_ID)).containsSame(pending);
+
+        verify(repository).findLatestPendingOwned(CONVERSATION_ID, MEMBER_ID, NOW);
+        verifyNoInteractions(cartPort, failureRecorder);
+    }
+
+    @Test
     void duplicatePrepareHasStableConflictWithoutLeakingConstraintDetails() {
         when(repository.save(any())).thenThrow(new DuplicateKeyException(
                 "uk_ai_pending_member_idempotency secret=do-not-leak"));

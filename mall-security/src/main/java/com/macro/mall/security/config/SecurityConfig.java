@@ -1,5 +1,6 @@
 package com.macro.mall.security.config;
 
+import com.macro.mall.security.component.AuthenticatedSecurityFilter;
 import com.macro.mall.security.component.DynamicAuthorizationManager;
 import com.macro.mall.security.component.JwtAuthenticationTokenFilter;
 import com.macro.mall.security.component.RestAuthenticationEntryPoint;
@@ -15,6 +16,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import java.util.List;
 
 
 /**
@@ -35,6 +37,8 @@ public class SecurityConfig {
     private JwtAuthenticationTokenFilter jwtAuthenticationTokenFilter;
     @Autowired(required = false)
     private DynamicAuthorizationManager dynamicAuthorizationManager;
+    @Autowired(required = false)
+    private List<AuthenticatedSecurityFilter> authenticatedSecurityFilters = List.of();
 
     @Bean
     SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception {
@@ -60,6 +64,8 @@ public class SecurityConfig {
         .exceptionHandling(configurer -> configurer.accessDeniedHandler(restfulAccessDeniedHandler).authenticationEntryPoint(restAuthenticationEntryPoint))
         //自定义权限拦截器JWT过滤器
         .addFilterBefore(jwtAuthenticationTokenFilter, UsernamePasswordAuthenticationFilter.class);
+        authenticatedSecurityFilters.forEach(filter ->
+                httpSecurity.addFilterAfter(filter, JwtAuthenticationTokenFilter.class));
         return httpSecurity.build();
     }
 

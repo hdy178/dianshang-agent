@@ -320,7 +320,7 @@ describe('conversation store reducer', () => {
     const store = useConversationStore(client as never)
     await store.loadConversations()
     expect(client.getConversation).toHaveBeenCalledWith(7)
-    expect(store).toMatchObject({ activeConversationId: 7, activeMessageId: 9, lastSequence: 4, interrupted: true })
+    expect(store).toMatchObject({ activeConversationId: 7, activeMessageId: 9, lastSequence: -1, interrupted: true })
 
     setActivePinia(createPinia())
     sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":99,"messageId":9,"lastSequence":4}')
@@ -329,6 +329,33 @@ describe('conversation store reducer', () => {
     } as never)
     await other.loadConversations()
     expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it('rebuilds a pending response from event zero after a page reload', async () => {
+    const detail = {
+      id: 7, title: '恢复会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
+      createdAt: base.occurredAt, updatedAt: base.occurredAt,
+      messages: [{ id: 9, role: 'ASSISTANT', content: '', totalLatencyMs: null, errorCode: null, createdAt: base.occurredAt }],
+    }
+    const replayEvents = vi.fn(async (_conversationId, _messageId, after, onEvent: (value: AgentSseEvent) => void) => {
+      expect(after).toBe(-1)
+      onEvent(event({ type: 'message.started', sequence: 0, status: 'STARTED' }))
+      onEvent(event({ type: 'message.delta', sequence: 1, delta: '刷新前' }))
+      onEvent(event({ type: 'message.delta', sequence: 2, delta: '与刷新后' }))
+      onEvent(event({ type: 'message.completed', sequence: 3, status: 'COMPLETED', latencyMs: 10, usage: null }))
+    })
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [{ ...detail, messages: undefined }], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async () => detail), replayEvents,
+    }
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":7,"messageId":9,"lastSequence":2}')
+    const store = useConversationStore(client as never)
+
+    await store.loadConversations()
+    await expect(store.recoverInterrupted()).resolves.toBe(true)
+
+    expect(store.assistantDraft).toBe('刷新前与刷新后')
+    expect(store.messages.at(-1)?.content).toBe('刷新前与刷新后')
   })
 
   it.each([
@@ -369,7 +396,7 @@ describe('conversation store reducer', () => {
     expect(failed.recoveryAttempted).toBe(false)
   })
 
-  it('hydrates historical artifacts but never promotes prepare-action snapshots into executable state', async () => {
+  it('hydrates historical artifacts but restores actions only from the authoritative pending endpoint', async () => {
     const detail = {
       id: 7, title: '历史会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
       createdAt: base.occurredAt, updatedAt: base.occurredAt,
@@ -384,13 +411,19 @@ describe('conversation store reducer', () => {
         },
       }],
     }
-    const store = useConversationStore({ getConversation: vi.fn(async () => detail) } as never)
+    const current = {
+      pendingActionId: 6, productId: 2, skuId: 3, quantity: 1, actionType: 'ADD_TO_CART' as const,
+      status: 'PENDING' as const, expiresAt: '2099-01-01T00:00:00Z',
+    }
+    const store = useConversationStore({
+      getConversation: vi.fn(async () => detail), getPendingAction: vi.fn(async () => current),
+    } as never)
 
     await store.selectConversation(7)
 
     expect(store.messages.at(-1)?.content).toBe('历史推荐')
     expect(store.products.at(-1)?.name).toBe('历史商品')
-    expect(store.pendingAction).toBeNull()
+    expect(store.pendingAction).toEqual(current)
   })
 
   it('delegates action mutations only through the injected client', async () => {

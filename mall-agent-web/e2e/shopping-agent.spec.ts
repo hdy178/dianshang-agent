@@ -34,6 +34,7 @@ test('completes an auditable recommendation and one explicit cart confirmation',
     .toEqual({ title: '预算 7000，推荐 Java AI 开发本' })
   fixture.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
   ])
   fixture.assertSafeRequests()
@@ -47,6 +48,7 @@ test('maps a replayed receipt without duplicating cart state', async ({ page }) 
   expect(fixture.actionCalls('confirm')).toHaveLength(1)
   fixture.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
   ])
   fixture.assertSafeRequests()
@@ -61,6 +63,7 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   expect(cancelled.actionCalls('confirm')).toHaveLength(0)
   cancelled.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages', 'POST /agent/actions/5/cancel',
   ])
   cancelled.assertSafeRequests()
@@ -73,6 +76,7 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   expect(expired.actionCalls('confirm')).toHaveLength(0)
   expired.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages',
   ])
 
@@ -85,6 +89,7 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   await expect(page.getByTestId('confirm-cart')).toBeEnabled()
   limited.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
   ])
   limited.assertSafeRequests()
@@ -105,6 +110,7 @@ test('manually replays one suffix after interruption without duplicate content',
   await expect(page.getByTestId('recover-response')).toHaveCount(0)
   fixture.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages', 'GET /agent/conversations/7/messages/9/events',
   ])
   fixture.assertSafeRequests()
@@ -122,6 +128,7 @@ test('keeps confirmation keyboard-operable inside mobile and tablet audit drawer
   expect(mobile.actionCalls('confirm')).toHaveLength(1)
   mobile.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
   ])
 
@@ -136,6 +143,7 @@ test('keeps confirmation keyboard-operable inside mobile and tablet audit drawer
   expect(tablet.actionCalls('cancel')).toHaveLength(1)
   tablet.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'GET /agent/actions/pending',
     'POST /agent/conversations/7/messages', 'POST /agent/actions/5/cancel',
   ])
   tablet.assertSafeRequests()

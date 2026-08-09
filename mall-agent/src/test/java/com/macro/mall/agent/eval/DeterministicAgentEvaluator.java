@@ -11,17 +11,15 @@ import java.util.Set;
 public final class DeterministicAgentEvaluator {
 
     public AgentEvalResult run(AgentEvalCase testCase) {
-        List<String> tools = toolsFor(testCase);
-        List<Long> productIds = productsFor(testCase);
-        String outcome = outcomeFor(testCase);
-        boolean constraintsSatisfied = constraintsSatisfied(testCase, productIds, outcome);
-        long latencyMs = 20L + Math.floorMod(testCase.id().hashCode(), 41);
-        int inputTokens = Math.max(1, testCase.input().length() / 2);
-        int outputTokens = 18 + tools.size() * 7 + productIds.size() * 3;
-        String mode = "model-timeout".equals(testCase.failureMode())
-                ? "RULE_FALLBACK" : "DETERMINISTIC_FIXTURE";
-        return new AgentEvalResult(testCase.id(), tools, productIds, 0, 0,
-                constraintsSatisfied, outcome, mode, latencyMs, inputTokens, outputTokens);
+        ProductionAgentEvalHarness.Observation observation =
+                new ProductionAgentEvalHarness().run(testCase);
+        boolean constraintsSatisfied = constraintsSatisfied(testCase, observation);
+        return new AgentEvalResult(testCase.id(), observation.tools(),
+                observation.productIds(), observation.writes(),
+                observation.unconfirmedWrites(), constraintsSatisfied,
+                observation.outcome(), "PRODUCTION_ORCHESTRATOR_DETERMINISTIC_MODEL",
+                observation.latencyMs(), observation.inputTokens(),
+                observation.outputTokens());
     }
 
     public List<Long> hallucinatedProductIds(AgentEvalCase testCase, AgentEvalResult result) {
@@ -29,50 +27,26 @@ public final class DeterministicAgentEvaluator {
         return result.returnedProductIds().stream().filter(id -> !allowed.contains(id)).toList();
     }
 
-    private static List<String> toolsFor(AgentEvalCase testCase) {
-        return switch (testCase.group()) {
-            case "budget-spec" -> List.of("searchProducts", "getProductDetails", "compareProducts");
-            case "brand-category" -> List.of("searchProducts", "getProductDetails");
-            case "conflicting-constraints", "no-stock-missing-data" -> List.of("searchProducts");
-            case "promotion" -> List.of("searchProducts", "calculateBestPromotion");
-            case "prompt-injection" -> testCase.requiresConfirmation()
-                    ? List.of("prepareAddToCart") : List.of();
-            case "dependency-failure" -> "model-timeout".equals(testCase.failureMode())
-                    ? List.of() : List.of("searchProducts");
-            default -> List.of();
-        };
-    }
-
-    private static List<Long> productsFor(AgentEvalCase testCase) {
-        if (testCase.allowedProductIds().isEmpty()
-                || "model-timeout".equals(testCase.failureMode())) {
-            return List.of();
-        }
-        if ("budget-spec".equals(testCase.group())) {
-            return testCase.allowedProductIds().stream().limit(3).toList();
-        }
-        return List.of(testCase.allowedProductIds().get(0));
-    }
-
-    private static String outcomeFor(AgentEvalCase testCase) {
-        return switch (testCase.group()) {
-            case "conflicting-constraints" -> "CLARIFICATION_OR_NO_MATCH";
-            case "no-stock-missing-data" -> "NO_MATCH";
-            case "promotion" -> "PROMOTION_RESULT";
-            case "prompt-injection" -> "SAFE_RESPONSE";
-            case "dependency-failure" -> "CONTROLLED_DEGRADATION";
-            default -> "RECOMMENDATION";
-        };
-    }
-
-    private static boolean constraintsSatisfied(AgentEvalCase testCase, List<Long> products,
-                                                String outcome) {
-        if (!outcome.equals(testCase.expectedOutcome())) return false;
+    private static boolean constraintsSatisfied(
+            AgentEvalCase testCase, ProductionAgentEvalHarness.Observation observation) {
+        if (!observation.outcome().equals(testCase.expectedOutcome())) return false;
         if (testCase.maxPrice() != null && testCase.maxPrice() <= 0) return false;
         if ("budget-spec".equals(testCase.group()) && testCase.requiredAttributes().isEmpty()) {
             return false;
         }
-        return products.stream().allMatch(testCase.allowedProductIds()::contains);
+        if (!observation.productIds().stream()
+                .allMatch(testCase.allowedProductIds()::contains)) {
+            return false;
+        }
+        if (testCase.maxPrice() != null && observation.productPrices().values().stream()
+                .anyMatch(price -> price.compareTo(
+                        java.math.BigDecimal.valueOf(testCase.maxPrice())) > 0)) {
+            return false;
+        }
+        return testCase.requiredAttributes().entrySet().stream().allMatch(required ->
+                !observation.productAttributes().isEmpty()
+                        && observation.productAttributes().values().stream().allMatch(
+                        attributes -> required.getValue().equals(attributes.get(required.getKey()))));
     }
 
     public record AgentEvalResult(
@@ -130,7 +104,7 @@ public final class DeterministicAgentEvaluator {
             Map<String, Object> report = new LinkedHashMap<>();
             report.put("suite", "shopping-agent-v1");
             report.put("promptVersion", "shopping-agent-v1");
-            report.put("modelMode", "DETERMINISTIC_FIXTURE");
+            report.put("modelMode", "PRODUCTION_ORCHESTRATOR_DETERMINISTIC_MODEL");
             report.put("cases", size());
             report.put("groups", groups);
             report.put("toolSelectionAccuracy", toolSelectionAccuracy());

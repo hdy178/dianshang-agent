@@ -8,6 +8,7 @@ import com.macro.mall.agent.domain.port.AgentEventRepository;
 import com.macro.mall.agent.domain.port.AgentMessageRepository;
 import com.macro.mall.agent.domain.port.AgentToolCallRepository;
 import com.macro.mall.agent.domain.port.ConversationRepository;
+import com.macro.mall.agent.domain.port.ConversationTurnLeasePort;
 import com.macro.mall.agent.infrastructure.ai.AgentSystemPrompt;
 import com.macro.mall.agent.infrastructure.metrics.AgentMetrics;
 import com.macro.mall.agent.infrastructure.resilience.AgentResilienceConfiguration.AgentResiliencePolicies;
@@ -19,11 +20,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -60,12 +64,22 @@ public class AgentOrchestrator {
     private final AgentClock clock;
     private final AgentResponseAssembler assembler;
     private final AgentExecutionPool executionPool;
+    private final ConcurrentMap<Long, ConversationTurnGate> turnGates =
+            new ConcurrentHashMap<>();
+    private ConversationTurnLeasePort turnLeases =
+            (conversationId, waitTimeout, leaseDuration) ->
+                    ConversationTurnLeasePort.Lease.NONE;
 
     @Autowired(required = false)
     private AgentMetrics metrics = AgentMetrics.noop();
 
     @Autowired(required = false)
     private AgentResiliencePolicies resilience = AgentResiliencePolicies.noop();
+
+    @Autowired(required = false)
+    void configureConversationTurnLeasePort(ConversationTurnLeasePort turnLeases) {
+        this.turnLeases = turnLeases;
+    }
 
     public AgentOrchestrator(ChatModel chatModel, ShoppingToolFactory toolFactory,
                              ConversationRepository conversations, AgentMessageRepository messages,
@@ -99,25 +113,34 @@ public class AgentOrchestrator {
     private void startServerExecution(AgentTurnCommand command, Sinks.Many<AgentEvent> sink) {
         AtomicReference<ExecutionState> stateRef = new AtomicReference<>();
         Mono.fromRunnable(() -> {
-            conversations.findOwned(command.conversationId(), command.memberId())
-                    .orElseThrow(() -> AgentApplicationException.notFound(
-                            "CONVERSATION_NOT_FOUND"));
-            messages.append(AgentMessage.user(command.conversationId(), command.content(),
-                    clock.now()));
-            AgentMessage assistant = messages.append(AgentMessage.assistantPending(
-                    command.conversationId(), AgentSystemPrompt.VERSION, properties.model(),
-                    clock.now()));
-            ExecutionState state = ExecutionState.start(command, assistant.id(),
-                    UUID.randomUUID().toString(), properties.maxToolCalls(),
-                    properties.turnTimeout());
-            stateRef.set(state);
-            if (!state.tryStartExecution()) {
-                return;
-            }
+            ConversationTurnGate gate = acquireTurnGate(command.conversationId());
+            Duration turnTimeout = properties.turnTimeout();
             try {
-                executeTurn(command, state, sink);
+                conversations.findOwned(command.conversationId(), command.memberId())
+                        .orElseThrow(() -> AgentApplicationException.notFound(
+                                "CONVERSATION_NOT_FOUND"));
+                try (ConversationTurnLeasePort.Lease ignored = turnLeases.acquire(
+                        command.conversationId(), turnTimeout, turnTimeout.plusSeconds(5))) {
+                    messages.append(AgentMessage.user(command.conversationId(), command.content(),
+                            clock.now()));
+                    AgentMessage assistant = messages.append(AgentMessage.assistantPending(
+                            command.conversationId(), AgentSystemPrompt.VERSION, properties.model(),
+                            clock.now()));
+                    ExecutionState state = ExecutionState.start(command, assistant.id(),
+                            UUID.randomUUID().toString(), properties.maxToolCalls(),
+                            properties.turnTimeout());
+                    stateRef.set(state);
+                    if (!state.tryStartExecution()) {
+                        return;
+                    }
+                    try {
+                        executeTurn(command, state, sink);
+                    } finally {
+                        state.markExecutionFinished();
+                    }
+                }
             } finally {
-                state.markExecutionFinished();
+                releaseTurnGate(command.conversationId(), gate);
             }
         }).subscribeOn(executionPool.turnScheduler())
                 .timeout(properties.turnTimeout())
@@ -152,6 +175,43 @@ public class AgentOrchestrator {
                 .doFinally(ignored -> sink.tryEmitComplete())
                 .subscribe(ignored -> { }, failure -> sink.tryEmitError(
                         AgentApplicationException.serviceUnavailable("AGENT_EXECUTION_FAILED")));
+    }
+
+    private ConversationTurnGate acquireTurnGate(long conversationId) {
+        ConversationTurnGate gate = turnGates.compute(conversationId, (ignored, current) -> {
+            ConversationTurnGate retained = current == null
+                    ? new ConversationTurnGate() : current;
+            retained.users++;
+            return retained;
+        });
+        try {
+            gate.lock.lockInterruptibly();
+            return gate;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            releaseTurnGateReference(conversationId, gate);
+            throw new CancellationException("Interrupted while waiting for conversation turn");
+        }
+    }
+
+    private void releaseTurnGate(long conversationId, ConversationTurnGate gate) {
+        gate.lock.unlock();
+        releaseTurnGateReference(conversationId, gate);
+    }
+
+    private void releaseTurnGateReference(long conversationId, ConversationTurnGate gate) {
+        turnGates.computeIfPresent(conversationId, (ignored, current) -> {
+            if (current != gate) {
+                return current;
+            }
+            current.users--;
+            return current.users == 0 ? null : current;
+        });
+    }
+
+    private static final class ConversationTurnGate {
+        private final ReentrantLock lock = new ReentrantLock(true);
+        private int users;
     }
 
     private void executeTurn(AgentTurnCommand command, ExecutionState state,

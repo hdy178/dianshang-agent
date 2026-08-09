@@ -6,7 +6,12 @@ import static org.mockito.Mockito.when;
 import com.macro.mall.agent.application.ActionConfirmation;
 import com.macro.mall.agent.application.AgentApplicationException;
 import com.macro.mall.agent.application.PendingActionService;
+import com.macro.mall.agent.domain.model.CommerceModels.CartActionPayload;
+import com.macro.mall.agent.domain.model.PendingAction;
 import com.macro.mall.agent.domain.port.CurrentMemberPort;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,5 +60,26 @@ class AgentActionControllerTest {
         client.post().uri("/agent/actions/0/confirm").exchange().expectStatus().isBadRequest();
         client.post().uri("/agent/actions/9/confirm").exchange().expectStatus().isNotFound()
                 .expectBody().jsonPath("$.code").isEqualTo("ACTION_NOT_FOUND");
+    }
+
+    @Test
+    void returnsTheCurrentOwnerScopedPendingActionForConversationRecovery() {
+        Instant now = Instant.parse("2026-08-09T01:00:00Z");
+        PendingAction pending = PendingAction.create(7L, 42L,
+                new CartActionPayload(101L, 202L, 2), now, Duration.ofMinutes(10), "idem");
+        pending = PendingAction.rehydrate(9L, pending.conversationId(), pending.memberId(),
+                pending.payload(), pending.payloadHash(), pending.idempotencyKey(),
+                pending.status(), pending.expiresAt(), null, pending.version());
+        when(actions.pending(7L, 42L)).thenReturn(Optional.of(pending));
+
+        client.get().uri("/agent/actions/pending?conversationId=7").exchange()
+                .expectStatus().isOk()
+                .expectBody().jsonPath("$.data.pendingActionId").isEqualTo(9)
+                .jsonPath("$.data.productId").isEqualTo(101)
+                .jsonPath("$.data.skuId").isEqualTo(202)
+                .jsonPath("$.data.quantity").isEqualTo(2)
+                .jsonPath("$.data.status").isEqualTo("PENDING");
+
+        verify(actions).pending(7L, 42L);
     }
 }

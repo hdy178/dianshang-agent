@@ -10,6 +10,7 @@ import com.macro.mall.agent.infrastructure.metrics.AgentMetrics;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,6 +62,13 @@ public class PendingActionService {
             }
             throw AgentApplicationException.serviceUnavailable("ACTION_PREPARATION_FAILED");
         }
+    }
+
+    public Optional<PendingAction> pending(long conversationId, long memberId) {
+        if (conversationId < 1 || memberId < 1) {
+            throw AgentApplicationException.badRequest("INVALID_ACTION_QUERY");
+        }
+        return transactions.findLatestPendingOwned(conversationId, memberId, clock.now());
     }
 
     public ActionConfirmation confirm(long actionId, long memberId) {

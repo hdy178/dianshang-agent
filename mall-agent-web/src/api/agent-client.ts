@@ -9,6 +9,7 @@ import {
   conversationPageSchema,
   conversationSummarySchema,
   createConversationRequestSchema,
+  pendingCartActionSchema,
   positiveIdSchema,
   sendMessageRequestSchema,
   type ActionConfirmation,
@@ -16,11 +17,18 @@ import {
   type ConversationDetail,
   type ConversationPage,
   type ConversationSummary,
+  type PendingCartAction,
 } from './agent-types'
 
 const DEFAULT_MAX_SSE_BUFFER_BYTES = 1_048_576
 const MAX_ERROR_BODY_BYTES = 65_536
 type Fetch = typeof globalThis.fetch
+let defaultAccessToken: string | null = null
+
+const memberTokenSchema = z.object({
+  token: z.string().min(1).max(4096).regex(/^[A-Za-z0-9._~-]+$/u),
+  tokenHead: z.literal('Bearer '),
+}).strict()
 
 export class AgentProtocolError extends Error {
   constructor(public readonly code: string) {
@@ -215,15 +223,55 @@ export interface AgentClient {
   deleteConversation(conversationId: number): Promise<void>
   confirmAction(actionId: number): Promise<ActionConfirmation>
   cancelAction(actionId: number): Promise<void>
+  getPendingAction(conversationId: number): Promise<PendingCartAction | null>
   streamMessage(conversationId: number, content: string, onEvent: (event: AgentSseEvent) => void, signal?: AbortSignal): Promise<void>
   replayEvents(conversationId: number, messageId: number, lastSequence: number, onEvent: (event: AgentSseEvent) => void, signal?: AbortSignal): Promise<void>
 }
 
-export function createAgentClient(options: { fetch?: Fetch } = {}): AgentClient {
+export function clearAgentAccessToken(): void {
+  defaultAccessToken = null
+}
+
+export async function authenticateAgentMember(
+  username: string,
+  password: string,
+  options: { fetch?: Fetch } = {},
+): Promise<void> {
+  const normalizedUsername = username.trim()
+  if (!normalizedUsername || normalizedUsername.length > 64 || !password || password.length > 128) {
+    throw new AgentApiError('INVALID_CREDENTIALS')
+  }
+  const body = new URLSearchParams({ username: normalizedUsername, password })
+  try {
+    const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis)
+    const response = await fetcher('/sso/login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', Accept: 'application/json' },
+      body: body.toString(),
+    })
+    defaultAccessToken = (await parseSuccess(response, memberTokenSchema)).token
+  } catch (error) {
+    defaultAccessToken = null
+    normalizeFailure(error)
+  }
+}
+
+export function createAgentClient(options: { fetch?: Fetch, accessToken?: () => string | null | undefined } = {}): AgentClient {
   const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis)
+  const accessToken = options.accessToken ?? (() => defaultAccessToken)
+  const authorizedHeaders = (headers: HeadersInit): Headers => {
+    const result = new Headers(headers)
+    const token = accessToken()?.trim()
+    if (token) {
+      if (!/^[A-Za-z0-9._~-]+$/u.test(token)) throw new AgentApiError('INVALID_ACCESS_TOKEN')
+      result.set('Authorization', `Bearer ${token}`)
+    }
+    return result
+  }
   const request = async <T>(url: string, init: RequestInit, schema: z.ZodType<T>): Promise<T> => {
     try {
-      const response = await fetcher(url, { credentials: 'include', ...init })
+      const response = await fetcher(url, { credentials: 'include', ...init, headers: authorizedHeaders(init.headers ?? {}) })
       return await parseSuccess(response, schema)
     } catch (error) { return normalizeFailure(error) }
   }
@@ -253,12 +301,16 @@ export function createAgentClient(options: { fetch?: Fetch } = {}): AgentClient 
     async cancelAction(actionId) {
       await request(`/agent/actions/${id(actionId)}/cancel`, { method: 'POST', headers: jsonHeaders(), body: '{}' }, z.null())
     },
+    async getPendingAction(conversationId) {
+      return await request(`/agent/actions/pending?conversationId=${id(conversationId)}`,
+        { method: 'GET', headers: { Accept: 'application/json' } }, pendingCartActionSchema.nullable())
+    },
     async streamMessage(conversationId, content, onEvent, signal) {
       try {
         const input = sendMessageRequestSchema.safeParse({ content })
         if (!input.success) throw new AgentApiError('INVALID_MESSAGE_CONTENT')
         const response = await fetcher(`/agent/conversations/${id(conversationId)}/messages`, {
-          method: 'POST', credentials: 'include', headers: jsonHeaders('text/event-stream'),
+          method: 'POST', credentials: 'include', headers: authorizedHeaders(jsonHeaders('text/event-stream')),
           body: JSON.stringify(input.data), ...(signal ? { signal } : {}),
         })
         if (!response.ok) throw await httpError(response)
@@ -270,12 +322,14 @@ export function createAgentClient(options: { fetch?: Fetch } = {}): AgentClient 
     },
     async replayEvents(conversationId, messageId, lastSequence, onEvent, signal) {
       try {
-        if (!Number.isSafeInteger(lastSequence) || lastSequence < 0) {
+        if (!Number.isSafeInteger(lastSequence) || lastSequence < -1) {
           throw new AgentApiError('INVALID_LAST_SEQUENCE')
         }
+        const replayHeaders = authorizedHeaders({ Accept: 'text/event-stream' })
+        if (lastSequence >= 0) replayHeaders.set('Last-Event-ID', String(lastSequence))
         const response = await fetcher(`/agent/conversations/${id(conversationId)}/messages/${id(messageId)}/events`, {
           method: 'GET', credentials: 'include',
-          headers: { Accept: 'text/event-stream', 'Last-Event-ID': String(lastSequence) },
+          headers: replayHeaders,
           ...(signal ? { signal } : {}),
         })
         if (!response.ok) throw await httpError(response)

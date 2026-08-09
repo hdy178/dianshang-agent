@@ -1,8 +1,11 @@
 package com.macro.mall.portal.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.macro.mall.agent.api.AgentConversationController;
@@ -18,12 +21,16 @@ import com.macro.mall.agent.domain.port.CurrentMemberPort;
 import com.macro.mall.agent.domain.port.MemberPreferencePort;
 import com.macro.mall.agent.domain.port.PendingActionRepository;
 import com.macro.mall.agent.domain.port.PreferenceCachePort;
+import com.macro.mall.agent.infrastructure.ratelimit.AgentRateLimiter;
 import com.macro.mall.common.exception.ApiException;
+import com.macro.mall.model.UmsMember;
 import com.macro.mall.portal.MallPortalApplication;
+import com.macro.mall.portal.domain.MemberDetails;
 import com.macro.mall.portal.repository.MemberBrandAttentionRepository;
 import com.macro.mall.portal.repository.MemberProductCollectionRepository;
 import com.macro.mall.portal.repository.MemberReadHistoryRepository;
 import com.macro.mall.portal.service.UmsMemberService;
+import com.macro.mall.security.util.JwtTokenUtil;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
@@ -39,6 +46,7 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -89,6 +97,12 @@ class AgentPortalHostSmokeTest {
 
     @MockitoBean
     private UmsMemberService members;
+
+    @MockitoBean
+    private JwtTokenUtil jwtTokenUtil;
+
+    @MockitoBean
+    private AgentRateLimiter rateLimiter;
 
     @MockitoBean
     private MemberBrandAttentionRepository memberBrandAttention;
@@ -146,6 +160,32 @@ class AgentPortalHostSmokeTest {
                 .andExpect(jsonPath("$.code").value(500))
                 .andExpect(jsonPath("$.message").value("legacy-handler"))
                 .andExpect(jsonPath("$.traceId").doesNotExist());
+    }
+
+    @Test
+    void servletHostRateLimitsAuthenticatedAgentRequests() throws Exception {
+        UmsMember member = new UmsMember();
+        member.setId(42L);
+        member.setUsername("rate-limited-member");
+        MemberDetails principal = new MemberDetails(member);
+        when(jwtTokenUtil.getUserNameFromToken("rate-limit-token"))
+                .thenReturn("rate-limited-member");
+        when(members.loadUserByUsername("rate-limited-member")).thenReturn(principal);
+        when(jwtTokenUtil.validateToken("rate-limit-token", principal)).thenReturn(true);
+        when(members.getCurrentMember()).thenAnswer(ignored ->
+                SecurityContextHolder.getContext().getAuthentication() == null ? null : member);
+        when(rateLimiter.acquire(42L, "198.51.100.24")).thenReturn(false);
+
+        mvc.perform(get("/agent/conversations")
+                        .header("Authorization", "Bearer rate-limit-token")
+                        .with(request -> {
+                            request.setRemoteAddr("198.51.100.24");
+                            return request;
+                        }))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "60"));
+
+        verify(rateLimiter).acquire(42L, "198.51.100.24");
     }
 
     private <T> void assertJdbcRepository(Class<T> port) {
