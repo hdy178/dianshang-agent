@@ -65,6 +65,11 @@ class LocalAgentProfileTest {
     @Test
     void realHostUsesUniqueLocalPortsModelRepositoriesAndAllMigrations() {
         assertThat(environment.getActiveProfiles()).contains("local", "agent-mock");
+        assertThat(environment.getProperty("server.port")).isEqualTo("8085");
+        assertThat(environment.getProperty("management.health.redis.enabled"))
+                .isEqualTo("false");
+        assertThat(environment.getProperty("mall.agent.rate-limit.redis-enabled"))
+                .isEqualTo("false");
         assertExactlyOne(CurrentMemberPort.class, LocalCurrentMemberPort.class);
         assertExactlyOne(ProductCatalogPort.class, LocalProductCatalogAdapter.class);
         assertExactlyOne(PromotionPort.class, LocalPromotionAdapter.class);
@@ -78,7 +83,7 @@ class LocalAgentProfileTest {
         assertThat(context.getBean(AgentMessageRepository.class).getClass().getName())
                 .contains("JdbcAgentMessageRepository");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_agent_schema_history "
-                + "WHERE version IN ('1','2','900') AND success=TRUE", Long.class)).isEqualTo(3L);
+                + "WHERE version IN ('1','2','3','900') AND success=TRUE", Long.class)).isEqualTo(4L);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM local_cart_item", Long.class))
                 .isGreaterThanOrEqualTo(0L);
     }

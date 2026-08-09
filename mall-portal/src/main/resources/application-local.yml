@@ -1,3 +1,6 @@
+server:
+  port: 8085
+
 spring:
   main:
     # Legacy storefront Mongo services are intentionally not part of the local Agent path.
@@ -53,6 +56,13 @@ mall:
     tool-timeout: 3s
     pending-action-ttl: 10m
     conversation-retention-days: 90
+    rate-limit:
+      redis-enabled: false
+
+management:
+  health:
+    redis:
+      enabled: false
 
 logging:
   level:
