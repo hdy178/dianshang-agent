@@ -5,7 +5,7 @@ import {
   consumeAgentStream,
   createAgentClient,
 } from './agent-client'
-import type { AgentSseEvent } from './agent-types'
+import { actionConfirmationSchema, type AgentSseEvent } from './agent-types'
 
 const base = {
   traceId: 'trace-1', conversationId: 7, messageId: 9,
@@ -48,6 +48,14 @@ describe('consumeAgentStream', () => {
     expect(events[0]).toMatchObject({ sequence: 0, delta: '中\n文' })
   })
 
+  it('accepts one BOM directly before the first id but not on later protocol lines', async () => {
+    const events: AgentSseEvent[] = []
+    await consumeAgentStream(textStream(`\uFEFF${frame('message.delta', 0, { delta: '好' })}`), event => events.push(event))
+    expect(events).toHaveLength(1)
+    await expect(consumeAgentStream(textStream(`id: 0\n\uFEFFevent: message.delta\ndata: ${JSON.stringify({ type: 'message.delta', sequence: 0, ...base, delta: '坏' })}\n\n`), () => undefined))
+      .rejects.toMatchObject({ code: 'INCOMPLETE_SSE_FRAME' })
+  })
+
   it('flushes a final complete frame at EOF without a blank separator', async () => {
     const events: AgentSseEvent[] = []
     const final = frame('message.completed', 2, { status: 'COMPLETED', latencyMs: 4, usage: { inputCount: 1, outputCount: 2, totalCount: 3, cachedCount: 0 } }).trimEnd()
@@ -70,6 +78,45 @@ describe('consumeAgentStream', () => {
   it('rejects an oversized unterminated frame', async () => {
     await expect(consumeAgentStream(textStream(`data: ${'x'.repeat(257)}`), () => undefined, { maxBufferBytes: 256 }))
       .rejects.toMatchObject({ code: 'SSE_BUFFER_LIMIT' })
+  })
+
+  it.each(['parse', 'callback', 'read'] as const)('cancels the reader after a %s failure without replacing the original error', async kind => {
+    const cancel = vi.fn(async () => undefined)
+    const releaseLock = vi.fn()
+    const original = new Error(`${kind}-original`)
+    let reads = 0
+    const source = kind === 'read'
+      ? {
+          getReader: () => ({
+            read: vi.fn(async () => { throw original }), cancel, releaseLock,
+          }),
+        } as never
+      : {
+          getReader: () => ({
+            read: vi.fn(async () => reads++ === 0
+              ? { done: false, value: new TextEncoder().encode(kind === 'parse' ? 'id: 0\nevent: message.delta\ndata: {bad}\n\n' : frame('message.delta', 0, { delta: 'x' })) }
+              : { done: true, value: undefined }),
+            cancel,
+            releaseLock,
+          }),
+        } as never
+    const result = consumeAgentStream(source, () => { if (kind === 'callback') throw original }).catch(error => error)
+    const error = await result
+    if (kind === 'parse') expect(error).toMatchObject({ code: 'MALFORMED_EVENT_JSON' })
+    else expect(error).toBe(original)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledWith('agent-stream-failed')
+    expect(releaseLock).toHaveBeenCalledOnce()
+  })
+
+  it('does not cancel a normally completed reader', async () => {
+    const cancel = vi.fn(async () => undefined)
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode(frame('message.delta', 0, { delta: 'ok' }))); controller.close() },
+      cancel,
+    })
+    await consumeAgentStream(stream, () => undefined)
+    expect(cancel).not.toHaveBeenCalled()
   })
 
   it('rejects invalid UTF-8, incomplete frames and invalid configuration', async () => {
@@ -101,10 +148,18 @@ describe('agent API client', () => {
 
   it.each([
     ['non-SSE', new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }), 'INVALID_CONTENT_TYPE'],
+    ['prefix collision', new Response(frame('message.started', 0, { status: 'STARTED' }), { status: 200, headers: { 'Content-Type': 'text/event-streaming' } }), 'INVALID_CONTENT_TYPE'],
     ['missing body', new Response(null, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }), 'MISSING_RESPONSE_BODY'],
   ])('rejects %s successful responses', async (_name, response, code) => {
     const client = createAgentClient({ fetch: vi.fn(async () => response) })
     await expect(client.streamMessage(1, 'x', () => undefined)).rejects.toMatchObject({ code })
+  })
+
+  it.each(['text/event-stream; charset=utf-8', 'TEXT/EVENT-STREAM ; CHARSET=UTF-8'])('accepts an exact SSE media type with parameters: %s', async contentType => {
+    const client = createAgentClient({ fetch: vi.fn(async () => new Response(
+      frame('message.started', 0, { status: 'STARTED' }), { status: 200, headers: { 'Content-Type': contentType } },
+    )) })
+    await expect(client.streamMessage(1, 'x', () => undefined)).resolves.toBeUndefined()
   })
 
   it('returns stable HTTP errors without leaking untrusted response content', async () => {
@@ -178,5 +233,11 @@ describe('agent API client', () => {
     await expect(client.createConversation('   ')).rejects.toMatchObject({ code: 'INVALID_CREATE_CONVERSATION' })
     await expect(client.streamMessage(1, ' '.repeat(2001), () => undefined)).rejects.toMatchObject({ code: 'INVALID_MESSAGE_CONTENT' })
     expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('allows quantity zero only for replayed action confirmations', () => {
+    expect(actionConfirmationSchema.safeParse({ actionId: 1, cartItemId: 2, quantity: 0, replayed: true }).success).toBe(true)
+    expect(actionConfirmationSchema.safeParse({ actionId: 1, cartItemId: 2, quantity: 1, replayed: false }).success).toBe(true)
+    expect(actionConfirmationSchema.safeParse({ actionId: 1, cartItemId: 2, quantity: 0, replayed: false }).success).toBe(false)
   })
 })

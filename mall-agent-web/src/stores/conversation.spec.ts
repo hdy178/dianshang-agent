@@ -18,6 +18,13 @@ describe('conversation store reducer', () => {
     expect(store.lastSequence).toBe(0)
   })
 
+  it.each([0, 1, 5])('accepts %i as a first sequence baseline for live or replay suffix streams', firstSequence => {
+    const store = useConversationStore()
+    store.reduce(event({ type: 'message.delta', sequence: firstSequence, delta: '基线' }))
+    expect(store.lastSequence).toBe(firstSequence)
+    expect(store.assistantDraft).toBe('基线')
+  })
+
   it('marks a gap and never concatenates an out-of-order delta', () => {
     const store = useConversationStore()
     store.reduce(event({ type: 'message.delta', sequence: 3, delta: '先' }))
@@ -85,6 +92,36 @@ describe('conversation store reducer', () => {
     expect(store.errorCode).toBe('MODEL_UNAVAILABLE')
     expect(store.busy).toBe(false)
     expect(store.terminal).toBe(true)
+  })
+
+  it.each(['message.completed', 'message.failed'] as const)('freezes all turn state after %s even when higher sequences arrive', terminalType => {
+    const store = useConversationStore()
+    store.reduce(event({ type: 'message.delta', sequence: 0, delta: '完成前' }))
+    if (terminalType === 'message.completed') {
+      store.reduce(event({ type: 'message.completed', sequence: 1, status: 'COMPLETED', latencyMs: 2, usage: null }))
+    } else {
+      store.reduce(event({ type: 'message.failed', sequence: 1, status: 'FAILED', errorCode: 'STOPPED' }))
+    }
+    const snapshot = {
+      lastSequence: store.lastSequence,
+      assistantDraft: store.assistantDraft,
+      tools: JSON.stringify(store.toolRuns),
+      products: JSON.stringify(store.products),
+      action: store.pendingAction,
+      errorCode: store.errorCode,
+    }
+    store.reduce(event({ type: 'message.delta', sequence: 2, delta: '不应追加' }))
+    store.reduce(event({ type: 'tool.started', sequence: 3, toolCallId: 88, toolName: 'searchProducts', toolStatus: 'STARTED' }))
+    store.reduce(event({ type: 'artifact.product-cards', sequence: 4, artifactType: 'product-cards', products: [{ productId: 1, name: '不应出现' }] }))
+    store.reduce(event({ type: 'action.required', sequence: 5, action: { pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: base.occurredAt } }))
+    expect({
+      lastSequence: store.lastSequence,
+      assistantDraft: store.assistantDraft,
+      tools: JSON.stringify(store.toolRuns),
+      products: JSON.stringify(store.products),
+      action: store.pendingAction,
+      errorCode: store.errorCode,
+    }).toEqual(snapshot)
   })
 
   it('send reduces events and always clears busy', async () => {
