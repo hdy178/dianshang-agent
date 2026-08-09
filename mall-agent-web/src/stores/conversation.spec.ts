@@ -58,7 +58,7 @@ describe('conversation store reducer', () => {
     store.reduce(event({ type: 'artifact.comparison', sequence: 4, artifactType: 'comparison', artifactId: 'comparison-1', comparison: { schemaVersion: 'v1', products: [{ productId: 1, name: '鞋', price: 99, inStock: true }], dimensions: ['重量'], rows: [{ dimension: '重量', values: [{ productId: 1, value: '1kg' }] }], missingProductIds: [], observedAt: base.occurredAt, summary: '较轻' } }))
     store.reduce(event({ type: 'action.required', sequence: 5, action: { pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: base.occurredAt, displayName: '鞋' } }))
     store.reduce(event({ type: 'message.completed', sequence: 6, status: 'COMPLETED', latencyMs: 50, usage: { inputCount: 2, outputCount: 3, totalCount: 5, cachedCount: 0 } }))
-    expect(store.toolRuns[21]).toMatchObject({ status: 'COMPLETED', resultCount: 2, occurredAt: base.occurredAt, completedAt: base.occurredAt })
+    expect(store.toolRuns[21]).toMatchObject({ sequence: 1, status: 'COMPLETED', resultCount: 2, occurredAt: base.occurredAt, completedAt: base.occurredAt })
     expect(store.comparison?.rows[0]?.values[0]).toEqual({ productId: 1, value: '1kg' })
     expect(store.pendingAction?.pendingActionId).toBe(5)
     expect(store.usage?.totalCount).toBe(5)
@@ -81,11 +81,11 @@ describe('conversation store reducer', () => {
     expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
   })
 
-  it('recovers one explicit suffix without duplicating text, artifacts, tools or user messages', async () => {
+  it('recovers one contiguous explicit suffix without duplicating text, artifacts, tools or user messages', async () => {
     const replayEvents = vi.fn(async (_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void) => {
       onEvent(event({ type: 'message.delta', sequence: 2, delta: '重复' }))
-      onEvent(event({ type: 'message.delta', sequence: 5, delta: '续写' }))
-      onEvent(event({ type: 'message.completed', sequence: 6, status: 'COMPLETED', latencyMs: 8, usage: null }))
+      onEvent(event({ type: 'message.delta', sequence: 3, delta: '续写' }))
+      onEvent(event({ type: 'message.completed', sequence: 4, status: 'COMPLETED', latencyMs: 8, usage: null }))
     })
     const store = useConversationStore({ replayEvents } as never)
     store.activeConversationId = 7
@@ -102,8 +102,46 @@ describe('conversation store reducer', () => {
     expect(store.messages.filter(message => message.role === 'USER')).toHaveLength(1)
     expect(store.messages.filter(message => message.role === 'ASSISTANT')).toHaveLength(1)
     expect(store.messages.at(-1)?.content).toBe('已有续写')
-    expect(store.lastSequence).toBe(6)
+    expect(store.lastSequence).toBe(4)
     expect(store.terminal).toBe(true)
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it('rejects a first replay jump and freezes every later tool, artifact, action and terminal event', async () => {
+    const replayEvents = vi.fn(async (_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void) => {
+      onEvent(event({ type: 'tool.started', sequence: 5, toolCallId: 21, toolName: 'searchProducts', toolStatus: 'STARTED' }))
+      onEvent(event({ type: 'artifact.product-cards', sequence: 6, artifactType: 'product-cards', products: [{ productId: 1, name: '不得采纳' }] }))
+      onEvent(event({ type: 'action.required', sequence: 7, action: { pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: base.occurredAt } }))
+      onEvent(event({ type: 'message.completed', sequence: 8, status: 'COMPLETED', latencyMs: 8, usage: null }))
+    })
+    const store = useConversationStore({ replayEvents } as never)
+    Object.assign(store, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, assistantDraft: '已有', interrupted: true })
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":7,"messageId":9,"lastSequence":2}')
+
+    await expect(store.recoverInterrupted()).resolves.toBe(false)
+
+    expect(store).toMatchObject({
+      assistantDraft: '已有', lastSequence: 2, toolRuns: {}, products: [], pendingAction: null,
+      terminal: false, interrupted: true, errorCode: 'SSE_SEQUENCE_GAP', recoveryAttempted: true,
+    })
+    expect(store.assistantMessages).toEqual([])
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it('rejects a later replay jump without accepting the skipped action or terminal completion', async () => {
+    const replayEvents = vi.fn(async (_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void) => {
+      onEvent(event({ type: 'message.delta', sequence: 3, delta: '连续部分' }))
+      onEvent(event({ type: 'action.required', sequence: 5, action: { pendingActionId: 6, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: base.occurredAt } }))
+      onEvent(event({ type: 'message.completed', sequence: 6, status: 'COMPLETED', latencyMs: 8, usage: null }))
+    })
+    const store = useConversationStore({ replayEvents } as never)
+    Object.assign(store, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, assistantDraft: '已有', interrupted: true })
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":7,"messageId":9,"lastSequence":2}')
+
+    await expect(store.recoverInterrupted()).resolves.toBe(false)
+
+    expect(store).toMatchObject({ assistantDraft: '已有连续部分', lastSequence: 3, pendingAction: null, terminal: false, errorCode: 'SSE_SEQUENCE_GAP' })
+    expect(store.assistantMessages).toEqual([])
     expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
   })
 
@@ -217,14 +255,46 @@ describe('conversation store reducer', () => {
     expect(store.assistantDraft).toBe('')
   })
 
-  it.each([401, 404, 429])('maps recovery HTTP %s safely and allows no uncontrolled second attempt', async status => {
+  it.each([401, 404])('maps non-retryable recovery HTTP %s safely and allows no second attempt', async status => {
     const replayEvents = vi.fn(async () => { throw new AgentApiError(status === 429 ? 'RATE_LIMITED' : 'RESOURCE_HIDDEN', status) })
     const store = useConversationStore({ replayEvents } as never)
     Object.assign(store, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, assistantDraft: '已有', interrupted: true })
     await expect(store.recoverInterrupted()).resolves.toBe(false)
-    expect(store.errorCode).toBe(status === 429 ? 'RECOVERY_RATE_LIMITED' : 'RECOVERY_RESTART_REQUIRED')
+    expect(store.errorCode).toBe('RECOVERY_RESTART_REQUIRED')
     await expect(store.recoverInterrupted()).resolves.toBe(false)
     expect(replayEvents).toHaveBeenCalledOnce()
+  })
+
+  it('allows a deliberate retry after a transient failure, rejects a concurrent click and ignores the old attempt callback', async () => {
+    let staleEvent!: (value: AgentSseEvent) => void
+    let currentEvent!: (value: AgentSseEvent) => void
+    let finishSecond!: () => void
+    const replayEvents = vi.fn()
+      .mockImplementationOnce(async (_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void) => {
+        staleEvent = onEvent
+        throw new AgentApiError('RATE_LIMITED', 429)
+      })
+      .mockImplementationOnce((_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void) => {
+        currentEvent = onEvent
+        return new Promise<void>(resolve => { finishSecond = resolve })
+      })
+    const store = useConversationStore({ replayEvents } as never)
+    Object.assign(store, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, assistantDraft: '已有', interrupted: true })
+
+    await expect(store.recoverInterrupted()).resolves.toBe(false)
+    expect(store).toMatchObject({ recoveryAttempted: false, recovering: false, errorCode: 'RECOVERY_RATE_LIMITED' })
+
+    const second = store.recoverInterrupted()
+    await expect(store.recoverInterrupted()).resolves.toBe(false)
+    staleEvent(event({ type: 'message.delta', sequence: 3, delta: '迟到污染' }))
+    currentEvent(event({ type: 'message.delta', sequence: 3, delta: '恢复成功' }))
+    currentEvent(event({ type: 'message.completed', sequence: 4, status: 'COMPLETED', latencyMs: 8, usage: null }))
+    finishSecond()
+
+    await expect(second).resolves.toBe(true)
+    expect(replayEvents).toHaveBeenCalledTimes(2)
+    expect(store.assistantDraft).toBe('已有恢复成功')
+    expect(store.errorCode).toBeNull()
   })
 
   it('restores one matching owner-loaded startup checkpoint and removes a cross-conversation checkpoint', async () => {
@@ -280,12 +350,38 @@ describe('conversation store reducer', () => {
     Object.assign(incomplete, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, interrupted: true })
     await expect(incomplete.recoverInterrupted()).resolves.toBe(false)
     expect(incomplete.errorCode).toBe('RECOVERY_INCOMPLETE')
+    expect(incomplete.recoveryAttempted).toBe(false)
 
     setActivePinia(createPinia())
     const failed = useConversationStore({ replayEvents: vi.fn(async () => { throw new AgentApiError('NETWORK_ERROR') }) } as never)
     Object.assign(failed, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, interrupted: true })
     await expect(failed.recoverInterrupted()).resolves.toBe(false)
     expect(failed.errorCode).toBe('RECOVERY_FAILED')
+    expect(failed.recoveryAttempted).toBe(false)
+  })
+
+  it('hydrates historical artifacts but never promotes prepare-action snapshots into executable state', async () => {
+    const detail = {
+      id: 7, title: '历史会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
+      createdAt: base.occurredAt, updatedAt: base.occurredAt,
+      messages: [{
+        id: 9, role: 'ASSISTANT', content: '历史推荐', createdAt: base.occurredAt,
+        structuredContent: {
+          schemaVersion: 'v1', artifacts: [{ artifactType: 'product-cards', products: [{ productId: 1, name: '历史商品' }] }],
+          actions: [{
+            pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART',
+            status: 'PENDING', expiresAt: '2020-01-01T00:00:00Z', displayName: '已处理商品',
+          }],
+        },
+      }],
+    }
+    const store = useConversationStore({ getConversation: vi.fn(async () => detail) } as never)
+
+    await store.selectConversation(7)
+
+    expect(store.messages.at(-1)?.content).toBe('历史推荐')
+    expect(store.products.at(-1)?.name).toBe('历史商品')
+    expect(store.pendingAction).toBeNull()
   })
 
   it('delegates action mutations only through the injected client', async () => {

@@ -217,7 +217,7 @@ describe('AgentWorkbench', () => {
       missingProductIds: [], observedAt: now, summary: '真实后端对比',
     }
     store.toolRuns = {
-      2: { toolCallId: 2, toolName: 'searchProducts', status: 'COMPLETED', durationMs: 12, resultCount: 1, errorCode: null, occurredAt: now, completedAt: now },
+      2: { toolCallId: 2, sequence: 2, toolName: 'searchProducts', status: 'COMPLETED', durationMs: 12, resultCount: 1, errorCode: null, occurredAt: now, completedAt: now },
     }
     const wrapper = mount(AgentWorkbench, { props: { store } })
     await flushPromises()
@@ -261,5 +261,30 @@ describe('AgentWorkbench', () => {
     await flushPromises()
     expect(confirmAction).toHaveBeenCalledOnce()
     expect(wrapper.text()).toContain('已加入购物车')
+  })
+
+  it('does not expose an action mutation control from historical structured content', async () => {
+    const confirmAction = vi.fn()
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [summary(1)], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async () => ({ ...summary(1), messages: [{
+        id: 9, role: 'ASSISTANT', content: '已处理的历史推荐', createdAt: now,
+        structuredContent: {
+          schemaVersion: 'v1', artifacts: [], actions: [{
+            pendingActionId: 5, productId: 101, skuId: 202, quantity: 1, actionType: 'ADD_TO_CART',
+            status: 'PENDING', expiresAt: '2020-01-01T00:00:00Z', displayName: '历史动作',
+          }],
+        },
+      }] })),
+      confirmAction,
+    } as unknown as AgentClient
+    const wrapper = mount(AgentWorkbench, { props: { store: useConversationStore(client) } })
+    await flushPromises()
+    await wrapper.get('[data-testid="conversation-1"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('已处理的历史推荐')
+    expect(wrapper.find('[data-testid="confirm-cart"]').exists()).toBe(false)
+    expect(confirmAction).not.toHaveBeenCalled()
   })
 })

@@ -80,8 +80,8 @@ function interruptedStream() {
 
 function replayStream() {
   return event('message.delta', 1, { delta: '重复内容' })
-    + event('message.delta', 5, { delta: '，恢复完成' })
-    + event('message.completed', 6, { status: 'COMPLETED', latencyMs: 800, usage: null })
+    + event('message.delta', 2, { delta: '，恢复完成' })
+    + event('message.completed', 3, { status: 'COMPLETED', latencyMs: 800, usage: null })
 }
 
 async function fulfillJson(route: Route, body: string, status = 200) {

@@ -25,6 +25,9 @@ test('completes an auditable recommendation and one explicit cart confirmation',
 
   await page.getByTestId('confirm-cart').click()
   await expect(page.getByText('已加入购物车')).toBeVisible()
+  await expect(page.getByTestId('action-state')).toHaveText('已完成')
+  await expect(page.getByText('需要你的明确确认')).toHaveCount(0)
+  await expect(page.getByText('PENDING')).toHaveCount(0)
   await expect(page.getByText('购物车条目：88')).toBeVisible()
   expect(fixture.actionCalls('confirm')).toHaveLength(1)
   expect(JSON.parse(fixture.requests.find(request => request.pathname === '/agent/conversations' && request.method === 'POST')?.body ?? '{}'))
@@ -53,6 +56,7 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   const cancelled = await sendRequest(page, 'cancel')
   await page.getByTestId('cancel-cart').click()
   await expect(page.getByText('操作已取消')).toBeVisible()
+  await expect(page.getByTestId('action-state')).toHaveText('已取消')
   expect(cancelled.actionCalls('cancel')).toHaveLength(1)
   expect(cancelled.actionCalls('confirm')).toHaveLength(0)
   cancelled.assertRequestSequence([
@@ -64,7 +68,8 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   await page.unrouteAll({ behavior: 'wait' })
   const expired = await sendRequest(page, 'expired')
   await expect(page.getByText('确认已过期，请重新发起请求')).toBeVisible()
-  await expect(page.getByTestId('confirm-cart')).toBeDisabled()
+  await expect(page.getByTestId('action-state')).toHaveText('已过期')
+  await expect(page.getByTestId('confirm-cart')).toHaveCount(0)
   expect(expired.actionCalls('confirm')).toHaveLength(0)
   expired.assertRequestSequence([
     'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
