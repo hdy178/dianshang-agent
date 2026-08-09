@@ -14,6 +14,7 @@ target/
 .env
 .env.*
 !.env.example
+.runtime/
 
 # Local design and import artifacts #
 .superpowers/
