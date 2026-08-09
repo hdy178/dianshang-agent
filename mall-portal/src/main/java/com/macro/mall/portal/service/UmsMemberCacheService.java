@@ -31,4 +31,7 @@ public interface UmsMemberCacheService {
      * 获取验证码
      */
     String getAuthCode(String telephone);
+
+    /** Verifies and consumes a one-time authentication code when valid. */
+    boolean verifyAuthCode(String telephone, String authCode);
 }

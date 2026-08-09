@@ -8,12 +8,14 @@ import com.macro.mall.security.annotation.CacheException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.context.annotation.Profile;
 
 /**
  * UmsMemberCacheService实现类
  * Created by macro on 2020/3/14.
  */
 @Service
+@Profile("!local & !enterprise-local")
 public class UmsMemberCacheServiceImpl implements UmsMemberCacheService {
     @Autowired
     private RedisService redisService;
@@ -63,5 +65,11 @@ public class UmsMemberCacheServiceImpl implements UmsMemberCacheService {
     public String getAuthCode(String telephone) {
         String key = REDIS_DATABASE + ":" + REDIS_KEY_AUTH_CODE + ":" + telephone;
         return (String) redisService.get(key);
+    }
+
+    @Override
+    public boolean verifyAuthCode(String telephone, String authCode) {
+        String expected = getAuthCode(telephone);
+        return expected != null && expected.equals(authCode);
     }
 }

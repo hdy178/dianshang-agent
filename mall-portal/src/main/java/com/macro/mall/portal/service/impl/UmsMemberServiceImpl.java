@@ -9,6 +9,7 @@ import com.macro.mall.model.UmsMemberExample;
 import com.macro.mall.model.UmsMemberLevel;
 import com.macro.mall.model.UmsMemberLevelExample;
 import com.macro.mall.portal.domain.MemberDetails;
+import com.macro.mall.portal.provider.SandboxSmsProvider;
 import com.macro.mall.portal.service.UmsMemberCacheService;
 import com.macro.mall.portal.service.UmsMemberService;
 import com.macro.mall.security.util.JwtTokenUtil;
@@ -30,7 +31,7 @@ import org.springframework.util.CollectionUtils;
 
 import java.util.Date;
 import java.util.List;
-import java.util.Random;
+import java.security.SecureRandom;
 
 /**
  * 会员管理Service实现类
@@ -39,6 +40,7 @@ import java.util.Random;
 @Service
 public class UmsMemberServiceImpl implements UmsMemberService {
     private static final Logger LOGGER = LoggerFactory.getLogger(UmsMemberServiceImpl.class);
+    private static final SecureRandom AUTH_CODE_RANDOM = new SecureRandom();
     @Autowired
     private PasswordEncoder passwordEncoder;
     @Autowired
@@ -49,6 +51,8 @@ public class UmsMemberServiceImpl implements UmsMemberService {
     private UmsMemberLevelMapper memberLevelMapper;
     @Autowired
     private UmsMemberCacheService memberCacheService;
+    @Autowired
+    private SandboxSmsProvider smsProvider;
     @Value("${redis.key.authCode}")
     private String REDIS_KEY_PREFIX_AUTH_CODE;
     @Value("${redis.expire.authCode}")
@@ -76,6 +80,7 @@ public class UmsMemberServiceImpl implements UmsMemberService {
 
     @Override
     public void register(String username, String password, String telephone, String authCode) {
+        validateRegistration(username, password, telephone);
         //验证验证码
         if(!verifyAuthCode(authCode,telephone)){
             Asserts.fail("验证码错误");
@@ -108,13 +113,17 @@ public class UmsMemberServiceImpl implements UmsMemberService {
 
     @Override
     public String generateAuthCode(String telephone) {
-        StringBuilder sb = new StringBuilder();
-        Random random = new Random();
-        for(int i=0;i<6;i++){
-            sb.append(random.nextInt(10));
+        if (telephone == null || !telephone.matches("1[3-9]\\d{9}")) {
+            throw new IllegalArgumentException("INVALID_TELEPHONE");
         }
-        memberCacheService.setAuthCode(telephone,sb.toString());
-        return sb.toString();
+        StringBuilder sb = new StringBuilder();
+        for(int i=0;i<6;i++){
+            sb.append(AUTH_CODE_RANDOM.nextInt(10));
+        }
+        String code = sb.toString();
+        memberCacheService.setAuthCode(telephone, code);
+        var delivery = smsProvider.sendVerificationCode(telephone, code, "REGISTER");
+        return delivery.clientCode() == null ? "SENT" : delivery.clientCode();
     }
 
     @Override
@@ -189,8 +198,19 @@ public class UmsMemberServiceImpl implements UmsMemberService {
         if(StrUtil.isEmpty(authCode)){
             return false;
         }
-        String realAuthCode = memberCacheService.getAuthCode(telephone);
-        return authCode.equals(realAuthCode);
+        return memberCacheService.verifyAuthCode(telephone, authCode);
+    }
+
+    private static void validateRegistration(String username, String password, String telephone) {
+        if (username == null || !username.matches("[A-Za-z0-9_]{4,32}")) {
+            throw new IllegalArgumentException("INVALID_USERNAME");
+        }
+        if (password == null || password.length() < 8 || password.length() > 72) {
+            throw new IllegalArgumentException("INVALID_PASSWORD");
+        }
+        if (telephone == null || !telephone.matches("1[3-9]\\d{9}")) {
+            throw new IllegalArgumentException("INVALID_TELEPHONE");
+        }
     }
 
 }
