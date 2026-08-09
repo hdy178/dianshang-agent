@@ -37,6 +37,21 @@ describe('MessageList', () => {
     expect(wrapper.html()).not.toContain('secret-response-message')
   })
 
+  it('distinguishes a live rate limit from a recovery rate limit without exposing either code', () => {
+    const live = mount(MessageList, {
+      props: { messages: [], assistantDraft: '', busy: false, errorCode: 'RATE_LIMITED' },
+    })
+    const recovery = mount(MessageList, {
+      props: { messages: [], assistantDraft: '已保留', busy: false, errorCode: 'RECOVERY_RATE_LIMITED' },
+    })
+
+    expect(live.get('[role="alert"]').text()).toBe('请求过于频繁，请稍后重试。')
+    expect(live.text()).not.toContain('恢复')
+    expect(live.text()).not.toContain('RATE_LIMITED')
+    expect(recovery.get('[role="alert"]').text()).toBe('恢复请求过于频繁，请稍后重试。')
+    expect(recovery.text()).not.toContain('RECOVERY_RATE_LIMITED')
+  })
+
   it('does not steal scroll when reading history and offers return-to-latest', async () => {
     const wrapper = mount(MessageList, { props: { messages: [], assistantDraft: '', busy: false } })
     const viewport = wrapper.get('[data-testid="message-scroll"]')
