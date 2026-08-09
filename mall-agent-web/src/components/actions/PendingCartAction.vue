@@ -9,11 +9,32 @@ const props = defineProps<{
 }>()
 
 type Outcome = { kind: 'success' | 'cancelled' | 'error', message: string, traceId: string | null, cartItemId: number | null }
+type PresentationState = 'pending' | 'success' | 'cancelled' | 'expired'
 const busy = ref(false)
 const outcome = ref<Outcome | null>(null)
 const result = ref<HTMLElement | null>(null)
 const expired = computed(() => Date.parse(props.action.expiresAt) <= Date.now())
 const displayName = computed(() => props.action.displayName?.trim() || `商品 ${props.action.productId}`)
+const presentationState = computed<PresentationState>(() => {
+  if (outcome.value?.kind === 'success') return 'success'
+  if (outcome.value?.kind === 'cancelled') return 'cancelled'
+  return expired.value ? 'expired' : 'pending'
+})
+const boundaryLabel = computed(() => ({
+  pending: '需要你的明确确认', success: '已完成', cancelled: '已取消', expired: '已过期',
+})[presentationState.value])
+const statusLabel = computed(() => ({
+  pending: '待确认', success: '已完成', cancelled: '已取消', expired: '已过期',
+})[presentationState.value])
+
+function formatExpiry(value: string) {
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(value))
+  const byType = Object.fromEntries(parts.map(part => [part.type, part.value]))
+  return `${byType.year}/${byType.month}/${byType.day} ${byType.hour}:${byType.minute}:${byType.second}`
+}
 
 function safeFailure(failure: unknown): Pick<Outcome, 'message' | 'traceId'> {
   const error = failure as { code?: string, status?: number, traceId?: string | null }
@@ -68,20 +89,23 @@ async function cancelAction() {
 </script>
 
 <template>
-  <section class="pending-cart-action" aria-labelledby="pending-cart-title">
-    <div class="action-boundary-label">需要你的明确确认</div>
+  <section
+    class="pending-cart-action" :class="`is-${presentationState}`" data-testid="pending-cart-action"
+    aria-labelledby="pending-cart-title"
+  >
+    <div class="action-boundary-label">{{ boundaryLabel }}</div>
     <h3 id="pending-cart-title">加入购物车</h3>
     <p class="action-product">{{ displayName }}</p>
     <dl>
       <div><dt>商品</dt><dd>{{ action.productId }}</dd></div>
       <div><dt>SKU</dt><dd>{{ action.skuId }}</dd></div>
       <div><dt>数量</dt><dd>{{ action.quantity }}</dd></div>
-      <div><dt>状态</dt><dd>{{ action.status }}</dd></div>
-      <div><dt>有效期至</dt><dd>{{ action.expiresAt }}</dd></div>
+      <div><dt>状态</dt><dd data-testid="action-state">{{ statusLabel }}</dd></div>
+      <div><dt>有效期至</dt><dd><time :datetime="action.expiresAt">{{ formatExpiry(action.expiresAt) }}</time></dd></div>
     </dl>
     <p class="price-authority-note">最终价格由商城权威服务计算；当前动作不含价格字段。</p>
     <p v-if="expired && !outcome" class="action-expired" role="alert">确认已过期，请重新发起请求</p>
-    <div v-if="!outcome || outcome.kind === 'error'" class="action-controls">
+    <div v-if="presentationState === 'pending'" class="action-controls">
       <button data-testid="confirm-cart" class="button button-primary" type="button" :disabled="busy || expired" @click="confirmAction">
         {{ busy ? '处理中…' : '确认加入' }}
       </button>

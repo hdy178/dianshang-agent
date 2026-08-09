@@ -129,8 +129,14 @@
 .token-usage h3 { margin: 0; font-size: 12px; }
 .token-usage > p { color: var(--mall-muted); font-size: 10px; }
 .pending-cart-action { display: grid; gap: 10px; margin-top: 18px; padding: 15px; border: 1px solid #efc58f; border-radius: var(--mall-radius); background: #fffaf3; box-shadow: 0 8px 22px rgba(102, 61, 10, .08); }
+.pending-cart-action.is-success { border-color: #85c9ac; background: #f1faf6; box-shadow: 0 8px 22px rgba(11, 105, 69, .08); }
+.pending-cart-action.is-cancelled { border-color: #cbd2dc; background: #f7f8fa; box-shadow: none; }
+.pending-cart-action.is-expired { border-color: #d7c7c7; background: #faf6f6; box-shadow: none; }
 .pending-cart-action h3, .pending-cart-action p { margin: 0; }
 .action-boundary-label { width: fit-content; padding: 4px 8px; border-radius: 999px; color: #804400; background: #ffe6c4; font-size: 10px; font-weight: 800; }
+.is-success > .action-boundary-label { color: #0b6945; background: #dff3e9; }
+.is-cancelled > .action-boundary-label { color: #52606f; background: #e8ebef; }
+.is-expired > .action-boundary-label { color: #7c5555; background: #efe4e4; }
 .action-product { color: var(--mall-text); font-weight: 700; overflow-wrap: anywhere; }
 .pending-cart-action dl { display: grid; gap: 5px; margin: 0; font-size: 10px; }
 .pending-cart-action dl div { display: flex; justify-content: space-between; gap: 12px; }

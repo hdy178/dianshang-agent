@@ -564,7 +564,7 @@ describe('conversation workbench orchestration', () => {
     expect(failed.detailStatus).toBe('error')
   })
 
-  it('hydrates only the latest validated historical artifacts and pending action', async () => {
+  it('hydrates only the latest validated historical artifacts and treats action history as non-executable', async () => {
     const olderProducts = [{ productId: 1, name: '旧商品' }]
     const latestProducts = [{ productId: 2, name: '最新商品', price: 0, inStock: true }]
     const comparison = {
@@ -589,7 +589,7 @@ describe('conversation workbench orchestration', () => {
     expect(store.messages.map(message => message.content)).toEqual(['旧回答', '最新回答'])
     expect(store.products).toEqual(latestProducts)
     expect(store.comparison).toEqual(comparison)
-    expect(store.pendingAction).toEqual(action)
+    expect(store.pendingAction).toBeNull()
     expect(JSON.stringify(store.$state)).not.toContain('secret')
     expect(store.toolRuns).toEqual({})
   })
@@ -601,7 +601,7 @@ describe('conversation workbench orchestration', () => {
     store.products = [{ productId: 1, name: '历史商品' }]
     store.comparison = { schemaVersion: 'v1', products: [], dimensions: [], rows: [], missingProductIds: [], observedAt: now, summary: '历史对比' }
     store.pendingAction = { pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: now }
-    store.toolRuns = { 1: { toolCallId: 1, toolName: 'searchProducts', status: 'COMPLETED', durationMs: 1, resultCount: 1, errorCode: null, occurredAt: now, completedAt: now } }
+    store.toolRuns = { 1: { toolCallId: 1, sequence: 1, toolName: 'searchProducts', status: 'COMPLETED', durationMs: 1, resultCount: 1, errorCode: null, occurredAt: now, completedAt: now } }
     store.usage = { inputCount: 1, outputCount: 1, totalCount: 2, cachedCount: null }
 
     await store.sendActive('开始新一轮')

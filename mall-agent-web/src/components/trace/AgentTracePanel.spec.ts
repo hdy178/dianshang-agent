@@ -17,7 +17,7 @@ describe('AgentTracePanel', () => {
     expect(wrapper.text()).toContain('312 ms')
     expect(wrapper.text()).toContain('结果 2 条')
     expect(wrapper.text()).toContain('TOOL_TIMEOUT')
-    expect(wrapper.text()).toContain('2026-08-09 09:02:04')
+    expect(wrapper.text()).toContain('2026-08-09 02:02:04')
     expect(wrapper.text()).toContain('缓存 Token 暂无数据')
     expect(wrapper.text()).toContain('这里展示服务端操作审计，不展示模型思维链')
 

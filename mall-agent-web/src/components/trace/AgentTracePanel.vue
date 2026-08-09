@@ -8,7 +8,7 @@ const props = withDefaults(defineProps<{ runs: ToolRun[], usage: TokenUsage | nu
 defineEmits<{ close: [] }>()
 
 const orderedRuns = computed(() => [...props.runs].sort((left, right) =>
-  left.occurredAt.localeCompare(right.occurredAt) || left.toolCallId - right.toolCallId,
+  left.sequence - right.sequence || left.toolCallId - right.toolCallId,
 ))
 </script>
 
@@ -22,7 +22,7 @@ const orderedRuns = computed(() => [...props.runs].sort((left, right) =>
     <ol v-if="orderedRuns.length" class="tool-run-list" aria-label="工具执行轨迹">
       <ToolRunItem v-for="run in orderedRuns" :key="run.toolCallId" :run="run" />
     </ol>
-    <div v-else class="trace-empty"><h3>等待 Agent 执行</h3><p>服务端工具事件将在这里按时间顺序呈现。</p></div>
+    <div v-else class="trace-empty"><h3>等待 Agent 执行</h3><p>服务端工具事件将在这里按协议顺序呈现。</p></div>
     <section class="token-usage" aria-labelledby="token-usage-title">
       <h3 id="token-usage-title">Token 用量</h3>
       <p v-if="!usage">Token 用量暂无数据</p>

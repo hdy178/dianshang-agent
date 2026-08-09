@@ -14,6 +14,7 @@ export interface ConversationMessage {
 
 export interface ToolRun {
   toolCallId: number
+  sequence: number
   toolName: string
   status: 'STARTED' | 'COMPLETED' | 'FAILED'
   durationMs: number | null
@@ -122,8 +123,6 @@ const internalUseConversationStore = defineStore('agent-conversation', {
             if (artifact.artifactType === 'product-cards') this.products = artifact.products
             else this.comparison = artifact.comparison
           }
-          const latestAction = message.structuredContent.actions.at(-1)
-          if (latestAction) this.pendingAction = latestAction
         }
         if (preserveCheckpoint) {
           const checkpoint = readAgentCheckpoint()
@@ -174,10 +173,10 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       this.busy = true
       this.abortController = new AbortController()
     },
-    reduce(event: AgentSseEvent, allowSequenceGap = false) {
+    reduce(event: AgentSseEvent) {
       if (event.sequence <= this.lastSequence) return
       if (this.terminal) return
-      if (!allowSequenceGap && this.lastSequence >= 0 && event.sequence > this.lastSequence + 1) {
+      if (this.lastSequence >= 0 && event.sequence > this.lastSequence + 1) {
         this.errorCode = 'SSE_SEQUENCE_GAP'
         this.interrupted = true
         this.busy = false
@@ -209,7 +208,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         case 'message.delta': this.assistantDraft += event.delta; break
         case 'tool.started':
           this.toolRuns[event.toolCallId] = {
-            toolCallId: event.toolCallId, toolName: event.toolName, status: 'STARTED',
+            toolCallId: event.toolCallId, sequence: event.sequence, toolName: event.toolName, status: 'STARTED',
             durationMs: null, resultCount: null, errorCode: null,
             occurredAt: event.occurredAt, completedAt: null,
           }
@@ -305,21 +304,27 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       this.busy = true
       this.abortController = controller
       this.errorCode = null
-      let baseline = true
+      let recoveryRejected = false
       const assistantCount = this.assistantMessages.length
       try {
         await this.client().replayEvents(conversationId, messageId, after, replayed => {
           if (this.turnGeneration !== generation || this.activeConversationId !== conversationId
-            || this.activeMessageId !== messageId) return
+            || this.activeMessageId !== messageId || this.abortController !== controller
+            || controller.signal.aborted || recoveryRejected) return
           if (replayed.sequence <= this.lastSequence) return
-          const previousSequence = this.lastSequence
-          this.reduce(replayed, baseline)
-          if (this.lastSequence !== previousSequence) baseline = false
+          this.reduce(replayed)
+          if (this.errorCode === 'SSE_SEQUENCE_GAP') {
+            recoveryRejected = true
+            clearAgentCheckpoint()
+            controller.abort()
+          }
         }, controller.signal)
         if (this.turnGeneration !== generation || this.activeConversationId !== conversationId) return false
+        if (recoveryRejected) return false
         if (!this.terminal) {
           this.interrupted = true
           this.errorCode = 'RECOVERY_INCOMPLETE'
+          this.recoveryAttempted = false
           return false
         }
         this.interrupted = false
@@ -330,16 +335,24 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         return true
       } catch (failure) {
         if (this.turnGeneration !== generation || this.activeConversationId !== conversationId) return false
+        if (recoveryRejected) return false
         const error = failure as { status?: number, code?: string }
         this.interrupted = true
-        if (error.status === 429 || error.code === 'RATE_LIMITED') this.errorCode = 'RECOVERY_RATE_LIMITED'
+        if (error.status === 429 || error.code === 'RATE_LIMITED') {
+          this.errorCode = 'RECOVERY_RATE_LIMITED'
+          this.recoveryAttempted = false
+        }
         else if (error.status === 401 || error.status === 404 || error.code === 'INVALID_LAST_SEQUENCE') {
           this.errorCode = 'RECOVERY_RESTART_REQUIRED'
           clearAgentCheckpoint()
-        } else this.errorCode = 'RECOVERY_FAILED'
+        } else {
+          this.errorCode = 'RECOVERY_FAILED'
+          this.recoveryAttempted = false
+        }
         return false
       } finally {
         if (this.turnGeneration === generation) {
+          controller.abort()
           this.recovering = false
           this.busy = false
           if (this.abortController === controller) this.abortController = null
