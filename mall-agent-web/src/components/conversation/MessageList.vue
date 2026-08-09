@@ -18,7 +18,8 @@ const hasNewBelow = ref(false)
 const safeErrorGuidance = computed(() => {
   const code = props.errorCode
   if (code === 'RECOVERY_RESTART_REQUIRED') return '无法恢复本次响应，请重新发送请求。'
-  if (code === 'RECOVERY_RATE_LIMITED' || code === 'RATE_LIMITED') return '恢复请求过于频繁，请稍后重试。'
+  if (code === 'RECOVERY_RATE_LIMITED') return '恢复请求过于频繁，请稍后重试。'
+  if (code === 'RATE_LIMITED') return '请求过于频繁，请稍后重试。'
   if (code?.startsWith('RECOVERY_')) return '响应恢复失败，请重新发送请求。'
   if (code && (/^SSE_/u.test(code) || /(PROTOCOL|EVENT|FRAME|CONTENT_TYPE|UTF8|BUFFER|JSON)/u.test(code))) {
     return '响应数据异常，请重新发送请求。'
