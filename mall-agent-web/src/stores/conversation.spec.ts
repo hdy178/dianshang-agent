@@ -243,4 +243,47 @@ describe('conversation workbench orchestration', () => {
     await expect(store.retryFailed()).resolves.toBe(false)
     expect(streamMessage).not.toHaveBeenCalled()
   })
+
+  it('isolates a newly selected conversation from an old stream that ignores abort', async () => {
+    let oldEvent!: (value: AgentSseEvent) => void
+    let releaseOld!: () => void
+    let oldSignal: AbortSignal | undefined
+    const streamMessage = vi.fn(async (_id, _content, onEvent, signal?: AbortSignal) => {
+      oldEvent = onEvent
+      oldSignal = signal
+      await new Promise<void>(resolve => { releaseOld = resolve })
+    })
+    const getConversation = vi.fn(async (id: number) => ({
+      ...summary(id), messages: [{ id: 200, role: 'ASSISTANT', content: '新会话历史', createdAt: now }],
+    }))
+    const store = useConversationStore({ streamMessage, getConversation } as never)
+    store.activeConversationId = 1
+    const oldSend = store.sendActive('旧会话问题')
+    expect(store.busy).toBe(true)
+
+    await store.selectConversation(2)
+    expect(oldSignal?.aborted).toBe(true)
+    expect(store).toMatchObject({
+      activeConversationId: 2, activeMessageId: null, traceId: null,
+      assistantDraft: '', assistantMessages: [], busy: false, terminal: false,
+      interrupted: false, errorCode: null, toolRuns: {}, products: [], comparison: null,
+      pendingAction: null, usage: null, lastSequence: -1, abortController: null,
+    })
+
+    oldEvent(event({ type: 'message.delta', sequence: 0, conversationId: 1, delta: '绝不能串入' }))
+    oldEvent(event({ type: 'tool.started', sequence: 1, conversationId: 1, toolCallId: 90, toolName: 'searchProducts', toolStatus: 'STARTED' }))
+    oldEvent(event({ type: 'artifact.product-cards', sequence: 2, conversationId: 1, artifactType: 'product-cards', products: [{ productId: 99, name: '旧商品' }] }))
+    oldEvent(event({ type: 'message.completed', sequence: 3, conversationId: 1, status: 'COMPLETED', latencyMs: 3, usage: null }))
+    releaseOld()
+    await oldSend
+
+    expect(store.messages.map(message => message.content)).toEqual(['新会话历史'])
+    expect(store).toMatchObject({
+      activeConversationId: 2, activeMessageId: null, traceId: null,
+      assistantDraft: '', assistantMessages: [], busy: false, terminal: false,
+      interrupted: false, errorCode: null, toolRuns: {}, products: [], comparison: null,
+      pendingAction: null, usage: null, lastSequence: -1, abortController: null,
+      lastFailedContent: null,
+    })
+  })
 })

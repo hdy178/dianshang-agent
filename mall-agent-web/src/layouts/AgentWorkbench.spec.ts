@@ -1,9 +1,14 @@
 import { createPinia, setActivePinia } from 'pinia'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentClient } from '../api/agent-client'
 import AgentWorkbench from './AgentWorkbench.vue'
 import { useConversationStore } from '../stores/conversation'
+
+const workbenchCss = readFileSync(resolve(process.cwd(), 'src/styles/workbench.css'), 'utf8')
+const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
 
 const now = '2026-08-09T01:02:03Z'
 const summary = (id: number, title = `会话 ${id}`) => ({ id, title, status: 'ACTIVE', modelMode: 'AI', lastActiveAt: now, createdAt: now, updatedAt: now })
@@ -123,5 +128,81 @@ describe('AgentWorkbench', () => {
     await wrapper.vm.$nextTick()
     expect(document.activeElement).toBe(navTrigger.element)
     wrapper.unmount()
+  })
+
+  it('treats the mobile navigation as a modal with initial focus, a focus trap and every close return path', async () => {
+    window.innerWidth = 800
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [summary(1)], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async (id: number) => ({ ...summary(id), messages: [] })),
+    } as unknown as AgentClient
+    const wrapper = mount(AgentWorkbench, { props: { store: useConversationStore(client) }, attachTo: document.body })
+    await flushPromises()
+    const trigger = wrapper.get('[data-testid="toggle-navigation"]')
+
+    await trigger.trigger('click')
+    await wrapper.vm.$nextTick()
+    const drawer = wrapper.get('[data-testid="sidebar-shell"]')
+    const close = wrapper.get('[data-testid="close-navigation"]')
+    expect(drawer.attributes()).toMatchObject({ role: 'dialog', 'aria-modal': 'true' })
+    expect(document.activeElement).toBe(close.element)
+
+    await drawer.trigger('keydown', { key: 'Tab', shiftKey: true })
+    const enabled = drawer.findAll('button:not([disabled])')
+    expect(document.activeElement).toBe(enabled.at(-1)?.element)
+    ;(enabled.at(-1)?.element as HTMLButtonElement).focus()
+    await drawer.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(close.element)
+
+    await drawer.trigger('keydown', { key: 'Escape' })
+    await wrapper.vm.$nextTick()
+    expect(drawer.classes()).not.toContain('is-open')
+    expect(document.activeElement).toBe(trigger.element)
+
+    await trigger.trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.drawer-scrim').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(trigger.element)
+
+    await trigger.trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="conversation-1"]').trigger('click')
+    await flushPromises()
+    expect(client.getConversation).toHaveBeenCalledWith(1)
+    expect(document.activeElement).toBe(trigger.element)
+    wrapper.unmount()
+  })
+
+  it('treats the tablet insight rail as a modal and restores trace-trigger focus on Escape', async () => {
+    window.innerWidth = 1100
+    const client = { listConversations: vi.fn(async () => ({ items: [], page: 0, size: 20, hasNext: false })) } as unknown as AgentClient
+    const wrapper = mount(AgentWorkbench, { props: { store: useConversationStore(client) }, attachTo: document.body })
+    await flushPromises()
+    const trigger = wrapper.get('[data-testid="toggle-trace"]')
+    await trigger.trigger('click')
+    await wrapper.vm.$nextTick()
+    const drawer = wrapper.get('.insight-rail')
+    const close = wrapper.get('.drawer-close')
+    expect(drawer.attributes()).toMatchObject({ role: 'dialog', 'aria-modal': 'true' })
+    expect(document.activeElement).toBe(close.element)
+    await drawer.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(close.element)
+    await drawer.trigger('keydown', { key: 'Escape' })
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(trigger.element)
+    wrapper.unmount()
+  })
+
+  it('keeps desktop landmarks non-modal and codifies horizontal-overflow protections', async () => {
+    const client = { listConversations: vi.fn(async () => ({ items: [], page: 0, size: 20, hasNext: false })) } as unknown as AgentClient
+    const wrapper = mount(AgentWorkbench, { props: { store: useConversationStore(client) } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="sidebar-shell"]').attributes('role')).toBeUndefined()
+    expect(wrapper.get('.insight-rail').attributes('aria-modal')).toBeUndefined()
+    expect(workbenchCss).toMatch(/\.agent-workbench\s*\{[^}]*grid-template-columns:\s*236px minmax\(0, 1fr\)/s)
+    expect(workbenchCss).toMatch(/\.workbench-main\s*\{[^}]*min-width:\s*0/s)
+    expect(workbenchCss).toMatch(/@media \(max-width:\s*899px\)[\s\S]*?\.agent-workbench\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/)
+    expect(tokensCss).toMatch(/body\s*\{[^}]*min-width:\s*320px/s)
   })
 })
