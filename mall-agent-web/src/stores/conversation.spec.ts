@@ -297,6 +297,15 @@ describe('conversation store reducer', () => {
     expect(store.errorCode).toBeNull()
   })
 
+  it('keeps an application-level rate-limit recovery failure manually retryable without an HTTP status', async () => {
+    const store = useConversationStore({ replayEvents: vi.fn(async () => { throw new AgentApiError('RATE_LIMITED') }) } as never)
+    Object.assign(store, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, interrupted: true })
+
+    await expect(store.recoverInterrupted()).resolves.toBe(false)
+
+    expect(store).toMatchObject({ errorCode: 'RECOVERY_RATE_LIMITED', recoveryAttempted: false, recovering: false })
+  })
+
   it('restores one matching owner-loaded startup checkpoint and removes a cross-conversation checkpoint', async () => {
     const detail = {
       id: 7, title: '恢复会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
