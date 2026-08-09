@@ -127,7 +127,13 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         }
         if (preserveCheckpoint) {
           const checkpoint = readAgentCheckpoint()
-          if (checkpoint?.conversationId === conversationId) {
+          const pendingAssistant = checkpoint?.conversationId === conversationId
+            ? detail.messages.find(message => message.id === checkpoint.messageId
+              && message.role === 'ASSISTANT'
+              && message.totalLatencyMs == null
+              && message.errorCode == null)
+            : undefined
+          if (checkpoint && pendingAssistant) {
             this.activeMessageId = checkpoint.messageId
             this.lastSequence = checkpoint.lastSequence
             this.interrupted = true
@@ -242,9 +248,17 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       })
     },
     abort() {
+      const controller = this.abortController
+      this.turnGeneration += 1
+      this.abortController = null
       clearAgentCheckpoint()
       this.recoveryAttempted = true
-      this.abortController?.abort()
+      this.recovering = false
+      this.busy = false
+      this.interrupted = true
+      this.terminal = true
+      this.errorCode = null
+      controller?.abort()
     },
     async send(conversationId: number, content: string): Promise<boolean> {
       this.beginTurn(conversationId)
@@ -289,6 +303,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       this.recoveryAttempted = true
       this.recovering = true
       this.busy = true
+      this.abortController = controller
       this.errorCode = null
       let baseline = true
       const assistantCount = this.assistantMessages.length
@@ -327,6 +342,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         if (this.turnGeneration === generation) {
           this.recovering = false
           this.busy = false
+          if (this.abortController === controller) this.abortController = null
         }
       }
     },

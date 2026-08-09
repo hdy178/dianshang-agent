@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { ProductCard, ProductComparison as ProductComparisonDto } from '../../api/agent-types'
 import type { ConversationMessage } from '../../stores/conversation'
 import ProductCardGrid from '../artifacts/ProductCardGrid.vue'
@@ -14,6 +14,18 @@ const props = withDefaults(defineProps<{
 const viewport = ref<HTMLElement | null>(null)
 const nearBottom = ref(true)
 const hasNewBelow = ref(false)
+
+const safeErrorGuidance = computed(() => {
+  const code = props.errorCode
+  if (code === 'RECOVERY_RESTART_REQUIRED') return '无法恢复本次响应，请重新发送请求。'
+  if (code === 'RECOVERY_RATE_LIMITED' || code === 'RATE_LIMITED') return '恢复请求过于频繁，请稍后重试。'
+  if (code?.startsWith('RECOVERY_')) return '响应恢复失败，请重新发送请求。'
+  if (code && (/^SSE_/u.test(code) || /(PROTOCOL|EVENT|FRAME|CONTENT_TYPE|UTF8|BUFFER|JSON)/u.test(code))) {
+    return '响应数据异常，请重新发送请求。'
+  }
+  if (code === 'NETWORK_ERROR') return '消息发送失败，请检查网络后重试。'
+  return '消息发送失败，请稍后重试。'
+})
 
 function measure() {
   const element = viewport.value
@@ -59,7 +71,7 @@ watch(() => [props.messages.length, props.assistantDraft], async () => {
         <ProductComparison v-if="comparison" :comparison="comparison" />
       </div>
       <div v-if="interrupted" class="status-banner warning" role="status">本次生成已停止，已保留现有内容。</div>
-      <div v-if="errorCode" class="status-banner error" role="alert">消息发送失败（{{ errorCode }}），你可以重试。</div>
+      <div v-if="errorCode" class="status-banner error" role="alert">{{ safeErrorGuidance }}</div>
     </div>
     <button v-if="hasNewBelow" data-testid="return-latest" class="return-latest" type="button" @click="toLatest">回到最新</button>
   </section>
