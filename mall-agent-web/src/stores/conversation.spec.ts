@@ -163,3 +163,84 @@ describe('conversation store reducer', () => {
     expect(failureStore).toMatchObject({ errorCode: 'PROTOCOL_BAD', terminal: true, busy: false })
   })
 })
+
+describe('conversation workbench orchestration', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+  const now = '2026-08-09T01:02:03Z'
+  const summary = (id: number, title = `会话 ${id}`) => ({
+    id, title, status: 'ACTIVE', modelMode: 'AI', lastActiveAt: now, createdAt: now, updatedAt: now,
+  })
+
+  it('coalesces concurrent list loads and exposes empty and error states', async () => {
+    let release!: (value: { items: never[], page: number, size: number, hasNext: boolean }) => void
+    const listConversations = vi.fn(() => new Promise(resolve => { release = resolve }))
+    const store = useConversationStore({ listConversations } as never)
+    const first = store.loadConversations()
+    const duplicate = store.loadConversations()
+    expect(store.listStatus).toBe('loading')
+    expect(listConversations).toHaveBeenCalledOnce()
+    release({ items: [], page: 0, size: 20, hasNext: false })
+    await Promise.all([first, duplicate])
+    expect(store.listStatus).toBe('empty')
+
+    setActivePinia(createPinia())
+    const failed = useConversationStore({ listConversations: vi.fn(async () => { throw new Error('offline') }) } as never)
+    await failed.loadConversations()
+    expect(failed.listStatus).toBe('error')
+  })
+
+  it('normalizes blank create titles, avoids duplicates and recovers from create failure', async () => {
+    const createConversation = vi.fn(async () => summary(4, '新导购会话'))
+    const getConversation = vi.fn(async () => ({ ...summary(4, '新导购会话'), messages: [] }))
+    const store = useConversationStore({ createConversation, getConversation } as never)
+    store.conversations = [summary(4, '已有标题')]
+    await expect(store.createConversation('   ')).resolves.toMatchObject({ id: 4 })
+    expect(createConversation).toHaveBeenCalledWith('新导购会话')
+    expect(store.conversations).toHaveLength(1)
+    expect(store.creating).toBe(false)
+
+    setActivePinia(createPinia())
+    const failed = useConversationStore({ createConversation: vi.fn(async () => { throw new Error('offline') }) } as never)
+    await expect(failed.createConversation('失败会话')).resolves.toBeNull()
+    expect(failed).toMatchObject({ creating: false, listStatus: 'error' })
+  })
+
+  it('filters server-only history roles and reports detail failures without stale overwrite', async () => {
+    let releaseFirst!: (value: unknown) => void
+    const getConversation = vi.fn((id: number) => id === 1
+      ? new Promise(resolve => { releaseFirst = resolve })
+      : Promise.resolve({
+          ...summary(2), messages: [
+            { id: 20, role: 'USER', content: '用户问题', createdAt: now },
+            { id: 21, role: 'SYSTEM', content: '内部提示', createdAt: now },
+            { id: 22, role: 'ASSISTANT', content: '公开回答', createdAt: now },
+          ],
+        }))
+    const store = useConversationStore({ getConversation } as never)
+    const stale = store.selectConversation(1)
+    await store.selectConversation(2)
+    releaseFirst({ ...summary(1), messages: [] })
+    await stale
+    expect(store.activeConversationId).toBe(2)
+    expect(store.messages.map(message => message.content)).toEqual(['用户问题', '公开回答'])
+
+    setActivePinia(createPinia())
+    const failed = useConversationStore({ getConversation: vi.fn(async () => { throw new Error('missing') }) } as never)
+    await failed.selectConversation(9)
+    expect(failed.detailStatus).toBe('error')
+  })
+
+  it('rejects invalid or conflicting sends and retries only a recorded failure', async () => {
+    const streamMessage = vi.fn(async () => undefined)
+    const store = useConversationStore({ streamMessage } as never)
+    await expect(store.sendActive('无会话')).resolves.toBe(false)
+    store.activeConversationId = 7
+    store.busy = true
+    await expect(store.sendActive('忙碌')).resolves.toBe(false)
+    store.busy = false
+    await expect(store.sendActive('   ')).resolves.toBe(false)
+    await expect(store.sendActive('x'.repeat(2001))).resolves.toBe(false)
+    await expect(store.retryFailed()).resolves.toBe(false)
+    expect(streamMessage).not.toHaveBeenCalled()
+  })
+})

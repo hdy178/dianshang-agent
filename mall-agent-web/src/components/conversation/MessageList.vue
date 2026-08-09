@@ -1,0 +1,58 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
+import type { ConversationMessage } from '../../stores/conversation'
+
+const props = withDefaults(defineProps<{
+  messages: ConversationMessage[], assistantDraft: string, busy: boolean,
+  interrupted?: boolean, errorCode?: string | null,
+}>(), { interrupted: false, errorCode: null })
+
+const viewport = ref<HTMLElement | null>(null)
+const nearBottom = ref(true)
+const hasNewBelow = ref(false)
+
+function measure() {
+  const element = viewport.value
+  if (!element) return
+  nearBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight <= 80
+  if (nearBottom.value) hasNewBelow.value = false
+}
+
+function toLatest() {
+  const element = viewport.value
+  if (!element) return
+  element.scrollTop = element.scrollHeight
+  nearBottom.value = true
+  hasNewBelow.value = false
+}
+
+watch(() => [props.messages.length, props.assistantDraft], async () => {
+  const shouldFollow = nearBottom.value
+  if (!shouldFollow) hasNewBelow.value = true
+  await nextTick()
+  if (shouldFollow) toLatest()
+})
+</script>
+
+<template>
+  <section class="message-region" aria-label="会话消息">
+    <div ref="viewport" class="message-scroll" data-testid="message-scroll" @scroll="measure">
+      <div v-if="messages.length === 0 && !assistantDraft" class="conversation-empty">
+        <span class="empty-icon" aria-hidden="true">✦</span>
+        <h2>开始一次可审计的智能导购</h2>
+        <p>描述预算、用途与偏好。我会基于商城实时数据检索和比较，涉及购物车操作时始终由你确认。</p>
+      </div>
+      <article v-for="message in messages" :key="message.id" class="message" :class="`message-${message.role.toLowerCase()}`" :data-role="message.role">
+        <div class="message-author">{{ message.role === 'USER' ? '你' : 'Mall Intelligence' }}</div>
+        <p>{{ message.content }}</p>
+      </article>
+      <article v-if="assistantDraft && (busy || interrupted || errorCode)" class="message message-assistant is-streaming" aria-live="polite" aria-atomic="false">
+        <div class="message-author">Mall Intelligence <span v-if="busy" class="stream-dot">生成中</span></div>
+        <p>{{ assistantDraft }}</p>
+      </article>
+      <div v-if="interrupted" class="status-banner warning" role="status">本次生成已停止，已保留现有内容。</div>
+      <div v-if="errorCode" class="status-banner error" role="alert">消息发送失败（{{ errorCode }}），你可以重试。</div>
+    </div>
+    <button v-if="hasNewBelow" data-testid="return-latest" class="return-latest" type="button" @click="toLatest">回到最新</button>
+  </section>
+</template>

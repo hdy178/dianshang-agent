@@ -26,7 +26,7 @@ describe('MessageComposer', () => {
     await input.trigger('compositionstart')
     await input.trigger('keydown', { key: 'Enter', isComposing: true })
     await input.trigger('compositionend')
-    await input.setValue('超出长度限制的用户消息')
+    await input.setValue('超'.repeat(13))
     await input.trigger('keydown', { key: 'Enter' })
     await wrapper.setProps({ busy: true })
     await input.setValue('不能重复发送')

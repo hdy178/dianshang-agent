@@ -101,6 +101,17 @@ describe('AgentWorkbench', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('本次生成已停止')
 
+    window.innerWidth = 1100
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).toContain('is-tablet')
+    const traceTrigger = wrapper.get('[data-testid="toggle-trace"]')
+    await traceTrigger.trigger('click')
+    expect(wrapper.get('.insight-rail').classes()).toContain('is-open')
+    await wrapper.get('.drawer-close').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(traceTrigger.element)
+
     window.innerWidth = 800
     window.dispatchEvent(new Event('resize'))
     await wrapper.vm.$nextTick()

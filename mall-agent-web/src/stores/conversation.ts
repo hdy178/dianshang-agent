@@ -1,8 +1,15 @@
 import { defineStore } from 'pinia'
 import { createAgentClient, type AgentClient } from '../api/agent-client'
 import type {
-  AgentSseEvent, PendingCartAction, ProductCard, ProductComparison, TokenUsage,
+  AgentSseEvent, ConversationDetail, ConversationSummary, PendingCartAction, ProductCard, ProductComparison, TokenUsage,
 } from '../api/agent-types'
+
+export interface ConversationMessage {
+  id: number
+  role: 'USER' | 'ASSISTANT'
+  content: string
+  createdAt?: string
+}
 
 export interface ToolRun {
   toolCallId: number
@@ -14,6 +21,13 @@ export interface ToolRun {
 }
 
 interface ConversationState {
+  conversations: ConversationSummary[]
+  messages: ConversationMessage[]
+  activeConversationTitle: string | null
+  listStatus: 'idle' | 'loading' | 'ready' | 'empty' | 'error'
+  detailStatus: 'idle' | 'loading' | 'ready' | 'error'
+  creating: boolean
+  lastFailedContent: string | null
   activeConversationId: number | null
   activeMessageId: number | null
   traceId: string | null
@@ -32,17 +46,66 @@ interface ConversationState {
   abortController: AbortController | null
 }
 
-const clients = new WeakMap<object, Pick<AgentClient, 'streamMessage'>>()
+const clients = new WeakMap<object, AgentClient>()
 const defaultClient = createAgentClient()
 
 const internalUseConversationStore = defineStore('agent-conversation', {
   state: (): ConversationState => ({
+    conversations: [], messages: [], activeConversationTitle: null,
+    listStatus: 'idle', detailStatus: 'idle', creating: false, lastFailedContent: null,
     activeConversationId: null, activeMessageId: null, traceId: null,
     assistantDraft: '', assistantMessages: [], busy: false, terminal: false,
     interrupted: false, errorCode: null, toolRuns: {}, products: [], comparison: null,
     pendingAction: null, usage: null, lastSequence: -1, abortController: null,
   }),
   actions: {
+    client(): AgentClient { return clients.get(this) ?? defaultClient },
+    async loadConversations() {
+      if (this.listStatus === 'loading') return
+      this.listStatus = 'loading'
+      try {
+        const page = await this.client().listConversations()
+        this.conversations = page.items
+        this.listStatus = page.items.length > 0 ? 'ready' : 'empty'
+      } catch {
+        this.listStatus = 'error'
+      }
+    },
+    async createConversation(title: string): Promise<ConversationSummary | null> {
+      if (this.creating) return null
+      this.creating = true
+      try {
+        const normalizedTitle = title.trim().slice(0, 120) || '新导购会话'
+        const created = await this.client().createConversation(normalizedTitle)
+        if (!this.conversations.some(item => item.id === created.id)) this.conversations.unshift(created)
+        this.listStatus = 'ready'
+        await this.selectConversation(created.id)
+        return created
+      } catch {
+        if (this.conversations.length === 0) this.listStatus = 'error'
+        return null
+      } finally { this.creating = false }
+    },
+    async selectConversation(conversationId: number) {
+      this.activeConversationId = conversationId
+      this.activeConversationTitle = this.conversations.find(item => item.id === conversationId)?.title ?? null
+      this.detailStatus = 'loading'
+      this.messages = []
+      this.assistantDraft = ''
+      this.errorCode = null
+      this.interrupted = false
+      try {
+        const detail: ConversationDetail = await this.client().getConversation(conversationId)
+        if (this.activeConversationId !== conversationId) return
+        this.activeConversationTitle = detail.title
+        this.messages = detail.messages
+          .filter(message => message.role === 'USER' || message.role === 'ASSISTANT')
+          .map(message => ({ id: message.id, role: message.role as 'USER' | 'ASSISTANT', content: message.content, createdAt: message.createdAt }))
+        this.detailStatus = 'ready'
+      } catch {
+        if (this.activeConversationId === conversationId) this.detailStatus = 'error'
+      }
+    },
     beginTurn(conversationId: number) {
       this.activeConversationId = conversationId
       this.activeMessageId = null
@@ -131,7 +194,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       this.beginTurn(conversationId)
       const controller = this.abortController
       try {
-        const client = clients.get(this) ?? defaultClient
+        const client = this.client()
         await client.streamMessage(conversationId, content, event => this.reduce(event), controller?.signal)
       } catch (failure) {
         const error = failure as { code?: string, interrupted?: boolean, name?: string }
@@ -147,10 +210,33 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         if (this.abortController === controller) this.abortController = null
       }
     },
+    async sendActive(content: string, appendUser = true): Promise<boolean> {
+      if (this.busy || this.activeConversationId === null) return false
+      const normalized = content.trim()
+      if (!normalized || normalized.length > 2000) return false
+      if (appendUser) {
+        this.messages.push({ id: -Date.now(), role: 'USER', content: normalized })
+      }
+      this.lastFailedContent = null
+      const before = this.assistantMessages.length
+      await this.send(this.activeConversationId, normalized)
+      if (!this.errorCode && !this.interrupted && this.assistantMessages.length > before) {
+        const answer = this.assistantMessages.at(-1)
+        if (answer) this.messages.push({ id: -(Date.now() + 1), role: 'ASSISTANT', content: answer })
+      } else if (this.errorCode) {
+        this.lastFailedContent = normalized
+      }
+      return !this.errorCode && !this.interrupted
+    },
+    async retryFailed() {
+      const content = this.lastFailedContent
+      if (!content || this.busy) return false
+      return await this.sendActive(content, false)
+    },
   },
 })
 
-export function useConversationStore(client: Pick<AgentClient, 'streamMessage'> = defaultClient) {
+export function useConversationStore(client: AgentClient = defaultClient) {
   const store = internalUseConversationStore()
   clients.set(store, client)
   return store

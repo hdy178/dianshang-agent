@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import AgentWorkbench from './layouts/AgentWorkbench.vue'
+</script>
+
 <template>
-  <main id="mall-intelligence-app" aria-label="Mall Intelligence application"></main>
+  <AgentWorkbench />
 </template>
