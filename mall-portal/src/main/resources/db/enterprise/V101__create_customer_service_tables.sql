@@ -1,0 +1,101 @@
+CREATE TABLE cs_conversation (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    shop_id BIGINT NOT NULL,
+    member_id BIGINT NOT NULL,
+    source_type VARCHAR(24) NOT NULL,
+    source_id BIGINT NULL,
+    channel VARCHAR(24) NOT NULL DEFAULT 'WEB',
+    status VARCHAR(24) NOT NULL DEFAULT 'QUEUED',
+    priority INT NOT NULL DEFAULT 50,
+    subject VARCHAR(200) NOT NULL,
+    agent_summary VARCHAR(2000) NULL,
+    queued_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    accepted_at DATETIME(6) NULL,
+    closed_at DATETIME(6) NULL,
+    version BIGINT NOT NULL DEFAULT 0,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    KEY idx_cs_conversation_queue (shop_id, status, priority, queued_at),
+    KEY idx_cs_conversation_member (member_id, updated_at),
+    CONSTRAINT fk_cs_conversation_shop FOREIGN KEY (shop_id) REFERENCES mms_shop (id),
+    CONSTRAINT fk_cs_conversation_member FOREIGN KEY (member_id) REFERENCES ums_member (id),
+    CONSTRAINT chk_cs_source_type CHECK (source_type IN ('SHOP', 'PRODUCT', 'ORDER', 'AFTER_SALE', 'AGENT')),
+    CONSTRAINT chk_cs_channel CHECK (channel IN ('WEB', 'APP', 'AGENT', 'PHONE')),
+    CONSTRAINT chk_cs_conversation_status CHECK (status IN ('QUEUED', 'ASSIGNED', 'ACTIVE', 'WAITING_CUSTOMER', 'ESCALATED', 'CLOSED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE cs_message (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT NOT NULL,
+    sender_type VARCHAR(24) NOT NULL,
+    sender_member_id BIGINT NULL,
+    content_type VARCHAR(24) NOT NULL DEFAULT 'TEXT',
+    content TEXT NOT NULL,
+    attachment_url VARCHAR(500) NULL,
+    client_message_id VARCHAR(80) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_cs_message_client (conversation_id, client_message_id),
+    KEY idx_cs_message_history (conversation_id, created_at, id),
+    CONSTRAINT fk_cs_message_conversation FOREIGN KEY (conversation_id) REFERENCES cs_conversation (id),
+    CONSTRAINT fk_cs_message_member FOREIGN KEY (sender_member_id) REFERENCES ums_member (id),
+    CONSTRAINT chk_cs_message_sender CHECK (sender_type IN ('CUSTOMER', 'AGENT', 'STAFF', 'SYSTEM')),
+    CONSTRAINT chk_cs_message_content CHECK (content_type IN ('TEXT', 'IMAGE', 'PRODUCT', 'ORDER', 'SYSTEM'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE cs_assignment (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT NOT NULL,
+    shop_id BIGINT NOT NULL,
+    staff_id BIGINT NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'OFFERED',
+    assigned_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    accepted_at DATETIME(6) NULL,
+    ended_at DATETIME(6) NULL,
+    transfer_from_assignment_id BIGINT NULL,
+    PRIMARY KEY (id),
+    KEY idx_cs_assignment_staff_status (shop_id, staff_id, status),
+    KEY idx_cs_assignment_conversation (conversation_id, assigned_at),
+    CONSTRAINT fk_cs_assignment_conversation FOREIGN KEY (conversation_id) REFERENCES cs_conversation (id),
+    CONSTRAINT fk_cs_assignment_shop FOREIGN KEY (shop_id) REFERENCES mms_shop (id),
+    CONSTRAINT fk_cs_assignment_staff FOREIGN KEY (staff_id) REFERENCES mms_shop_staff (id),
+    CONSTRAINT fk_cs_assignment_transfer FOREIGN KEY (transfer_from_assignment_id) REFERENCES cs_assignment (id),
+    CONSTRAINT chk_cs_assignment_status CHECK (status IN ('OFFERED', 'ACCEPTED', 'TRANSFERRED', 'ENDED', 'MISSED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE cs_queue_event (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT NOT NULL,
+    shop_id BIGINT NOT NULL,
+    event_type VARCHAR(32) NOT NULL,
+    actor_member_id BIGINT NULL,
+    detail_json JSON NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    KEY idx_cs_queue_event_conversation (conversation_id, created_at),
+    KEY idx_cs_queue_event_shop (shop_id, created_at),
+    CONSTRAINT fk_cs_queue_event_conversation FOREIGN KEY (conversation_id) REFERENCES cs_conversation (id),
+    CONSTRAINT fk_cs_queue_event_shop FOREIGN KEY (shop_id) REFERENCES mms_shop (id),
+    CONSTRAINT fk_cs_queue_event_actor FOREIGN KEY (actor_member_id) REFERENCES ums_member (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE cs_offline_ticket (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT NOT NULL,
+    shop_id BIGINT NOT NULL,
+    member_id BIGINT NOT NULL,
+    contact_phone VARCHAR(32) NULL,
+    contact_email VARCHAR(160) NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'OPEN',
+    promised_reply_at DATETIME(6) NULL,
+    resolved_at DATETIME(6) NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_cs_offline_conversation (conversation_id),
+    KEY idx_cs_offline_shop_status (shop_id, status, created_at),
+    CONSTRAINT fk_cs_offline_conversation FOREIGN KEY (conversation_id) REFERENCES cs_conversation (id),
+    CONSTRAINT fk_cs_offline_shop FOREIGN KEY (shop_id) REFERENCES mms_shop (id),
+    CONSTRAINT fk_cs_offline_member FOREIGN KEY (member_id) REFERENCES ums_member (id),
+    CONSTRAINT chk_cs_offline_status CHECK (status IN ('OPEN', 'PROCESSING', 'RESOLVED', 'CANCELLED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
