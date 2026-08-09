@@ -29,7 +29,7 @@ describe('ProductComparison', () => {
     expect(headers).toEqual(['对比维度', '第二列', '第一列', '缺失商品'])
 
     const rows = wrapper.findAll('tbody tr').map(row => row.findAll('th,td').map(cell => cell.text()))
-    expect(rows).toContainEqual(['价格', '暂无数据', '￥0.00', '暂无数据'])
+    expect(rows).toContainEqual(['价格', '暂无数据', '¥0.00', '暂无数据'])
     expect(rows).toContainEqual(['续航', '8 小时', '0', '暂无数据'])
     expect(rows).toContainEqual(['独显', '否', '是', '暂无数据'])
     expect(rows).toContainEqual(['无配对项', '暂无数据', '存在', '暂无数据'])

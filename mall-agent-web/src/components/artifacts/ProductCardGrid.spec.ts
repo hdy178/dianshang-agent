@@ -14,7 +14,7 @@ describe('ProductCardGrid', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('￥0.00')
+    expect(wrapper.text()).toContain('¥0.00')
     expect(wrapper.text()).toContain('SKU 11')
     expect(wrapper.text()).toContain('有货 · 库存 8')
     expect(wrapper.text()).toContain('库存状态未知')
@@ -31,7 +31,8 @@ describe('ProductCardGrid', () => {
       referrerpolicy: 'no-referrer',
     })
     await image.trigger('error')
-    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.findAll('img')).toHaveLength(1)
+    expect(wrapper.get('img').attributes('src')).toBe('/images/3.jpg')
     expect(wrapper.findAll('[data-testid="image-fallback"]').length).toBeGreaterThan(1)
   })
 
@@ -42,6 +43,6 @@ describe('ProductCardGrid', () => {
     expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
     expect(wrapper.find('script').exists()).toBe(false)
     expect(wrapper.find('img').exists()).toBe(false)
-    expect(wrapper.html()).not.toContain('onerror=alert')
+    expect(wrapper.get('h4').html()).toContain('&lt;img src=x onerror=alert(1)&gt;')
   })
 })

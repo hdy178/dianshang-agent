@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
+import type { ProductCard, ProductComparison as ProductComparisonDto } from '../../api/agent-types'
 import type { ConversationMessage } from '../../stores/conversation'
+import ProductCardGrid from '../artifacts/ProductCardGrid.vue'
+import ProductComparison from '../artifacts/ProductComparison.vue'
 
 const props = withDefaults(defineProps<{
   messages: ConversationMessage[], assistantDraft: string, busy: boolean,
   interrupted?: boolean, errorCode?: string | null,
-}>(), { interrupted: false, errorCode: null })
+  products?: ProductCard[], comparison?: ProductComparisonDto | null,
+}>(), { interrupted: false, errorCode: null, products: () => [], comparison: null })
 
 const viewport = ref<HTMLElement | null>(null)
 const nearBottom = ref(true)
@@ -50,6 +54,10 @@ watch(() => [props.messages.length, props.assistantDraft], async () => {
         <div class="message-author">Mall Intelligence <span v-if="busy" class="stream-dot">生成中</span></div>
         <p>{{ assistantDraft }}</p>
       </article>
+      <div v-if="products.length || comparison" class="conversation-artifacts" aria-label="结构化商品结果">
+        <ProductCardGrid v-if="products.length" :products="products" />
+        <ProductComparison v-if="comparison" :comparison="comparison" />
+      </div>
       <div v-if="interrupted" class="status-banner warning" role="status">本次生成已停止，已保留现有内容。</div>
       <div v-if="errorCode" class="status-banner error" role="alert">消息发送失败（{{ errorCode }}），你可以重试。</div>
     </div>

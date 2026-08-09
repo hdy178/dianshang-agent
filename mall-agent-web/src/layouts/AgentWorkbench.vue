@@ -5,6 +5,7 @@ import AgentTopbar from '../components/header/AgentTopbar.vue'
 import ConversationHeader from '../components/conversation/ConversationHeader.vue'
 import MessageComposer from '../components/conversation/MessageComposer.vue'
 import MessageList from '../components/conversation/MessageList.vue'
+import AgentTracePanel from '../components/trace/AgentTracePanel.vue'
 import { resolveAgentRuntime } from '../config/runtime'
 import { useConversationStore } from '../stores/conversation'
 
@@ -146,6 +147,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateWidth))
           <MessageList
             :messages="conversation.messages" :assistant-draft="conversation.assistantDraft" :busy="conversation.busy"
             :interrupted="conversation.interrupted" :error-code="conversation.errorCode"
+            :products="conversation.products" :comparison="conversation.comparison"
           />
           <div v-if="conversation.lastFailedContent && !conversation.busy" class="retry-row">
             <button data-testid="retry-message" class="button button-secondary" type="button" @click="conversation.retryFailed()">重试上次消息</button>
@@ -153,12 +155,14 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateWidth))
           <MessageComposer :busy="conversation.busy" @send="send" @stop="stop" />
         </main>
         <aside
-          ref="traceDrawer" class="insight-rail" :class="{ 'is-open': traceOpen }" aria-label="执行详情占位"
+          ref="traceDrawer" class="insight-rail" :class="{ 'is-open': traceOpen }" aria-label="Agent 执行详情"
           :role="breakpoint !== 'desktop' && traceOpen ? 'dialog' : undefined"
           :aria-modal="breakpoint !== 'desktop' && traceOpen ? 'true' : undefined"
         >
-          <div class="insight-header"><div><span class="eyebrow">执行详情</span><h2>洞察与操作</h2></div><button type="button" class="drawer-close" aria-label="关闭执行详情" @click="closeTrace">×</button></div>
-          <div class="insight-empty"><span aria-hidden="true">◎</span><h3>等待 Agent 执行</h3><p>商品洞察、对比结果与可审计工具轨迹将在这里呈现。</p><small>不会展示模型思维链</small></div>
+          <AgentTracePanel
+            :runs="Object.values(conversation.toolRuns)" :usage="conversation.usage"
+            :closable="breakpoint !== 'desktop'" @close="closeTrace"
+          />
         </aside>
       </div>
     </div>

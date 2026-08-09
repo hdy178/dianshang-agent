@@ -18,6 +18,8 @@ export interface ToolRun {
   durationMs: number | null
   resultCount: number | null
   errorCode: string | null
+  occurredAt: string
+  completedAt: string | null
 }
 
 interface ConversationState {
@@ -105,6 +107,15 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         this.messages = detail.messages
           .filter(message => message.role === 'USER' || message.role === 'ASSISTANT')
           .map(message => ({ id: message.id, role: message.role as 'USER' | 'ASSISTANT', content: message.content, createdAt: message.createdAt }))
+        for (const message of detail.messages) {
+          if (message.role !== 'ASSISTANT' || !message.structuredContent) continue
+          for (const artifact of message.structuredContent.artifacts) {
+            if (artifact.artifactType === 'product-cards') this.products = artifact.products
+            else this.comparison = artifact.comparison
+          }
+          const latestAction = message.structuredContent.actions.at(-1)
+          if (latestAction) this.pendingAction = latestAction
+        }
         this.detailStatus = 'ready'
       } catch {
         if (this.activeConversationId === conversationId && this.turnGeneration === selectionGeneration) this.detailStatus = 'error'
@@ -174,16 +185,17 @@ const internalUseConversationStore = defineStore('agent-conversation', {
           this.toolRuns[event.toolCallId] = {
             toolCallId: event.toolCallId, toolName: event.toolName, status: 'STARTED',
             durationMs: null, resultCount: null, errorCode: null,
+            occurredAt: event.occurredAt, completedAt: null,
           }
           break
         case 'tool.completed': {
           const run = this.toolRuns[event.toolCallId]
-          if (run?.toolName === event.toolName) Object.assign(run, { status: 'COMPLETED', durationMs: event.durationMs, resultCount: event.resultCount })
+          if (run?.toolName === event.toolName) Object.assign(run, { status: 'COMPLETED', durationMs: event.durationMs, resultCount: event.resultCount, completedAt: event.occurredAt })
           break
         }
         case 'tool.failed': {
           const run = this.toolRuns[event.toolCallId]
-          if (run?.toolName === event.toolName) Object.assign(run, { status: 'FAILED', durationMs: event.durationMs, errorCode: event.errorCode })
+          if (run?.toolName === event.toolName) Object.assign(run, { status: 'FAILED', durationMs: event.durationMs, errorCode: event.errorCode, completedAt: event.occurredAt })
           break
         }
         case 'artifact.product-cards': this.products = event.products; break
