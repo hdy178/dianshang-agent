@@ -44,6 +44,7 @@ interface ConversationState {
   usage: TokenUsage | null
   lastSequence: number
   abortController: AbortController | null
+  turnGeneration: number
 }
 
 const clients = new WeakMap<object, AgentClient>()
@@ -57,6 +58,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
     assistantDraft: '', assistantMessages: [], busy: false, terminal: false,
     interrupted: false, errorCode: null, toolRuns: {}, products: [], comparison: null,
     pendingAction: null, usage: null, lastSequence: -1, abortController: null,
+    turnGeneration: 0,
   }),
   actions: {
     client(): AgentClient { return clients.get(this) ?? defaultClient },
@@ -87,31 +89,33 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       } finally { this.creating = false }
     },
     async selectConversation(conversationId: number) {
+      const previousController = this.abortController
+      this.turnGeneration += 1
+      const selectionGeneration = this.turnGeneration
+      this.clearTurnState(true)
+      previousController?.abort()
       this.activeConversationId = conversationId
       this.activeConversationTitle = this.conversations.find(item => item.id === conversationId)?.title ?? null
       this.detailStatus = 'loading'
       this.messages = []
-      this.assistantDraft = ''
-      this.errorCode = null
-      this.interrupted = false
       try {
         const detail: ConversationDetail = await this.client().getConversation(conversationId)
-        if (this.activeConversationId !== conversationId) return
+        if (this.activeConversationId !== conversationId || this.turnGeneration !== selectionGeneration) return
         this.activeConversationTitle = detail.title
         this.messages = detail.messages
           .filter(message => message.role === 'USER' || message.role === 'ASSISTANT')
           .map(message => ({ id: message.id, role: message.role as 'USER' | 'ASSISTANT', content: message.content, createdAt: message.createdAt }))
         this.detailStatus = 'ready'
       } catch {
-        if (this.activeConversationId === conversationId) this.detailStatus = 'error'
+        if (this.activeConversationId === conversationId && this.turnGeneration === selectionGeneration) this.detailStatus = 'error'
       }
     },
-    beginTurn(conversationId: number) {
-      this.activeConversationId = conversationId
+    clearTurnState(clearAssistantHistory = false) {
       this.activeMessageId = null
       this.traceId = null
       this.assistantDraft = ''
-      this.busy = true
+      if (clearAssistantHistory) this.assistantMessages = []
+      this.busy = false
       this.terminal = false
       this.interrupted = false
       this.errorCode = null
@@ -121,6 +125,16 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       this.pendingAction = null
       this.usage = null
       this.lastSequence = -1
+      this.abortController = null
+      this.lastFailedContent = null
+    },
+    beginTurn(conversationId: number) {
+      const previousController = this.abortController
+      this.turnGeneration += 1
+      this.clearTurnState()
+      previousController?.abort()
+      this.activeConversationId = conversationId
+      this.busy = true
       this.abortController = new AbortController()
     },
     reduce(event: AgentSseEvent) {
@@ -190,13 +204,18 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       }
     },
     abort() { this.abortController?.abort() },
-    async send(conversationId: number, content: string) {
+    async send(conversationId: number, content: string): Promise<boolean> {
       this.beginTurn(conversationId)
       const controller = this.abortController
+      const generation = this.turnGeneration
       try {
         const client = this.client()
-        await client.streamMessage(conversationId, content, event => this.reduce(event), controller?.signal)
+        await client.streamMessage(conversationId, content, event => {
+          if (this.turnGeneration !== generation || this.activeConversationId !== conversationId) return
+          this.reduce(event)
+        }, controller?.signal)
       } catch (failure) {
+        if (this.turnGeneration !== generation) return false
         const error = failure as { code?: string, interrupted?: boolean, name?: string }
         if (error.interrupted || error.code === 'REQUEST_ABORTED' || error.name === 'AbortError') {
           this.interrupted = true
@@ -206,9 +225,12 @@ const internalUseConversationStore = defineStore('agent-conversation', {
           this.terminal = true
         }
       } finally {
-        this.busy = false
-        if (this.abortController === controller) this.abortController = null
+        if (this.turnGeneration === generation) {
+          this.busy = false
+          if (this.abortController === controller) this.abortController = null
+        }
       }
+      return this.turnGeneration === generation
     },
     async sendActive(content: string, appendUser = true): Promise<boolean> {
       if (this.busy || this.activeConversationId === null) return false
@@ -219,7 +241,9 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       }
       this.lastFailedContent = null
       const before = this.assistantMessages.length
-      await this.send(this.activeConversationId, normalized)
+      const generation = this.turnGeneration + 1
+      const currentTurn = await this.send(this.activeConversationId, normalized)
+      if (!currentTurn || this.turnGeneration !== generation) return false
       if (!this.errorCode && !this.interrupted && this.assistantMessages.length > before) {
         const answer = this.assistantMessages.at(-1)
         if (answer) this.messages.push({ id: -(Date.now() + 1), role: 'ASSISTANT', content: answer })

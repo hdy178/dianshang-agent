@@ -15,6 +15,8 @@ const navigationOpen = ref(false)
 const traceOpen = ref(false)
 const navigationTrigger = ref<HTMLButtonElement | null>(null)
 const traceTrigger = ref<HTMLButtonElement | null>(null)
+const navigationDrawer = ref<HTMLElement | null>(null)
+const traceDrawer = ref<HTMLElement | null>(null)
 
 const runtime = computed(() => resolveAgentRuntime(props.runtimeValue ?? import.meta.env.VITE_AGENT_RUNTIME))
 const breakpoint = computed(() => width.value < 900 ? 'mobile' : width.value < 1280 ? 'tablet' : 'desktop')
@@ -53,6 +55,61 @@ async function closeTrace() {
   traceTrigger.value?.focus()
 }
 
+function focusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return []
+  return Array.from(container.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  ))
+}
+
+async function openNavigation(event: MouseEvent) {
+  navigationTrigger.value = event.currentTarget as HTMLButtonElement
+  navigationOpen.value = true
+  await nextTick()
+  focusableElements(navigationDrawer.value)[0]?.focus()
+}
+
+async function openTrace(event: MouseEvent) {
+  traceTrigger.value = event.currentTarget as HTMLButtonElement
+  traceOpen.value = true
+  await nextTick()
+  focusableElements(traceDrawer.value)[0]?.focus()
+}
+
+async function selectConversation(id: number) {
+  const selection = conversation.selectConversation(id)
+  if (navigationOpen.value) await closeNavigation()
+  await selection
+}
+
+function closeActiveDrawer() {
+  if (navigationOpen.value) void closeNavigation()
+  else if (traceOpen.value) void closeTrace()
+}
+
+function trapFocus(event: KeyboardEvent, container: HTMLElement | null) {
+  const focusable = focusableElements(container)
+  if (focusable.length === 0) return
+  const first = focusable[0]!
+  const last = focusable.at(-1)!
+  const active = document.activeElement
+  if (focusable.length === 1 || (event.shiftKey && (active === first || !container?.contains(active))) || (!event.shiftKey && active === last)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  }
+}
+
+function handleDrawerKeydown(event: KeyboardEvent) {
+  if (!navigationOpen.value && !traceOpen.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeActiveDrawer()
+    return
+  }
+  if (event.key !== 'Tab') return
+  trapFocus(event, navigationOpen.value ? navigationDrawer.value : traceDrawer.value)
+}
+
 onMounted(() => {
   window.addEventListener('resize', updateWidth)
   void conversation.loadConversations()
@@ -61,21 +118,26 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateWidth))
 </script>
 
 <template>
-  <div class="agent-workbench" :class="[`is-${breakpoint}`, { 'navigation-open': navigationOpen, 'trace-open': traceOpen }]">
-    <div v-if="navigationOpen || traceOpen" class="drawer-scrim" @click="navigationOpen ? closeNavigation() : closeTrace()"></div>
-    <aside data-testid="sidebar-shell" class="sidebar-shell" :class="{ 'is-open': navigationOpen }">
+  <div class="agent-workbench" :class="[`is-${breakpoint}`, { 'navigation-open': navigationOpen, 'trace-open': traceOpen }]" @keydown="handleDrawerKeydown">
+    <div v-if="navigationOpen || traceOpen" class="drawer-scrim" @click="closeActiveDrawer"></div>
+    <aside
+      ref="navigationDrawer" data-testid="sidebar-shell" class="sidebar-shell" :class="{ 'is-open': navigationOpen }"
+      :role="breakpoint === 'mobile' && navigationOpen ? 'dialog' : undefined"
+      :aria-modal="breakpoint === 'mobile' && navigationOpen ? 'true' : undefined"
+      :aria-label="breakpoint === 'mobile' && navigationOpen ? '导航抽屉' : undefined"
+    >
       <AgentSidebar
         :conversations="conversation.conversations" :active-conversation-id="conversation.activeConversationId"
         :status="conversation.listStatus" :creating="conversation.creating"
-        @select="id => { void conversation.selectConversation(id); navigationOpen = false }"
+        @select="selectConversation"
         @create="createConversation" @close="closeNavigation"
       />
     </aside>
     <div class="workbench-main">
       <AgentTopbar
         :runtime="runtime" :health="health" :trace-id="conversation.traceId"
-        @navigation="event => { navigationTrigger = event.currentTarget as HTMLButtonElement; navigationOpen = true }"
-        @trace="event => { traceTrigger = event.currentTarget as HTMLButtonElement; traceOpen = true }"
+        @navigation="openNavigation"
+        @trace="openTrace"
       />
       <div class="workbench-content">
         <main class="conversation-pane">
@@ -90,7 +152,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateWidth))
           </div>
           <MessageComposer :busy="conversation.busy" @send="send" @stop="stop" />
         </main>
-        <aside class="insight-rail" :class="{ 'is-open': traceOpen }" aria-label="执行详情占位">
+        <aside
+          ref="traceDrawer" class="insight-rail" :class="{ 'is-open': traceOpen }" aria-label="执行详情占位"
+          :role="breakpoint !== 'desktop' && traceOpen ? 'dialog' : undefined"
+          :aria-modal="breakpoint !== 'desktop' && traceOpen ? 'true' : undefined"
+        >
           <div class="insight-header"><div><span class="eyebrow">执行详情</span><h2>洞察与操作</h2></div><button type="button" class="drawer-close" aria-label="关闭执行详情" @click="closeTrace">×</button></div>
           <div class="insight-empty"><span aria-hidden="true">◎</span><h3>等待 Agent 执行</h3><p>商品洞察、对比结果与可审计工具轨迹将在这里呈现。</p><small>不会展示模型思维链</small></div>
         </aside>
