@@ -19,3 +19,8 @@ target/
 .superpowers/
 .worktrees/
 _upstream_download/
+
+# Frontend test and build artifacts #
+mall-agent-web/test-results/
+mall-agent-web/playwright-report/
+mall-agent-web/blob-report/

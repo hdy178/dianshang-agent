@@ -12,7 +12,8 @@
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
@@ -23,8 +24,9 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.0",
+    "@playwright/test": "^1.62.1",
     "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "^6.0.0",
     "@vitest/coverage-v8": "^4.0.0",
     "@vue/test-utils": "^2.4.0",
     "@vue/tsconfig": "^0.8.0",
