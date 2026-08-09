@@ -18,9 +18,10 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: 'pnpm exec vite --host 127.0.0.1 --port 4173 --strictPort',
+    command: process.env.PLAYWRIGHT_WEB_SERVER_COMMAND
+      ?? 'pnpm exec vite --host 127.0.0.1 --port 4173 --strictPort',
     url: 'http://127.0.0.1:4173',
-    reuseExistingServer: false,
+    reuseExistingServer: process.env.PLAYWRIGHT_REUSE_SERVER === '1',
     timeout: 60_000,
     env: { VITE_AGENT_RUNTIME: 'local' },
   },

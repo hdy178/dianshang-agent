@@ -1,15 +1,80 @@
-# mall
+# Mall Shopping Agent
 
-## AI Agent 本地启动
+面向电商选购决策的可审计 Agent：基于商城权威商品、库存和促销数据完成多轮推荐与结构化对比，并用独立的待确认动作隔离模型建议和购物车写操作。项目在开源 mall 单体中新增 `mall-agent`、Portal 生产适配器和 Vue 工作台，不绕过原有身份与业务边界。
 
-本地模式使用 H2 和确定性 ChatModel，无需 Docker、外部中间件或通义千问 API Key。Maven 的 `local` profile 仅为本地可运行包提供 H2；默认构建仍将 H2 保持为 test scope。
+![Mall Shopping Agent 工作台](docs/agent/images/workbench.png)
 
-```shell
-mvn -Plocal -DskipTests -Ddocker.skip=true -pl mall-portal -am install
-mvn -Plocal -DskipTests -f mall-portal/pom.xml spring-boot:run -Dspring-boot.run.profiles=local
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Vue workbench"] -->|"REST + resumable SSE"| AGENT["mall-agent"]
+    AGENT --> MODEL["Qwen-compatible model"]
+    AGENT --> TOOLS["6 validated commerce tools"]
+    TOOLS --> PORTAL["mall-portal adapters"]
+    PORTAL --> DATA["Catalog / promotion / preference / cart"]
+    AGENT --> STORE["MySQL audit + event store"]
+    AGENT --> OPS["Redis limits + Micrometer"]
 ```
 
-Spring Boot 的 `local` profile group 会自动激活 `agent-mock`，无需额外拼接 profile。
+完整设计见 [架构](docs/agent/architecture.md)、[API](docs/agent/api.md) 和 [安全模型](docs/agent/security.md)。
+
+## Engineering Highlights
+
+- 六个受控工具覆盖搜索、详情、对比、促销、偏好和待确认加购；参数严格校验，结果缩减后再返回模型。
+- SSE 事件先持久化再发送，浏览器用 `Last-Event-ID` 恢复缺失后缀并拒绝重复/倒退序列。
+- 待确认动作采用所有者隔离、TTL、事务 claim 和幂等收据；模型不能直接执行购物车写操作。
+- 模型/工具独立熔断，入口按会员和 IP 限流；Redis 失败显式降级并产生 Micrometer 指标。
+- 60 场景版本化离线评测覆盖约束、缺货、促销、提示词注入和依赖故障，普通 CI 无需真实模型 Key。
+
+## Ten-Minute Local Run
+
+要求 JDK 17、Node 22.19+ 和 pnpm 10.33+。本地默认使用 H2 与确定性模型，不需要 Docker、Redis 或外部 Key。
+
+```powershell
+$env:JAVA_HOME = 'path-to-jdk-17'
+./scripts/start-agent-local.ps1
+pnpm --dir mall-agent-web install --frozen-lockfile
+pnpm --dir mall-agent-web dev
+```
+
+打开 `http://127.0.0.1:5173/agent`。演示步骤见 [十分钟演示脚本](docs/agent/demo-script.md)。
+
+## Real Qwen
+
+仅在需要真实模型烟测时设置环境变量；密钥不能写入仓库或命令历史。
+
+```powershell
+$env:DASHSCOPE_API_KEY = Read-Host -MaskInput 'DashScope API key'
+$env:DASHSCOPE_MODEL = 'qwen-plus'
+./scripts/start-agent-local.ps1
+```
+
+## Quality Gates
+
+```powershell
+mvn -DskipTests=false -pl mall-agent,mall-portal -am test
+mvn -DskipTests=false -pl mall-agent -am -Dtest=AgentEvalRunnerTest -Dsurefire.failIfNoSpecifiedTests=false test
+node scripts/render-agent-eval-report.mjs
+pnpm --dir mall-agent-web test
+pnpm --dir mall-agent-web typecheck
+pnpm --dir mall-agent-web build
+pnpm --dir mall-agent-web test:e2e
+```
+
+当前确定性评测基线为 60/60 场景通过、工具选择 100%、硬约束 100%、幻觉商品 ID 0、未确认写操作 0。该结果是本地 fixture 回归，不代表线上真实模型准确率。
+
+## Production Reference
+
+复制 `.env.example` 到部署平台的秘密配置后，使用 `document/docker/docker-compose-agent.yml` 启动 MySQL、Redis、Portal、Prometheus 和 Grafana。应用容器以 UID 10001 运行，MySQL/Redis 默认不发布宿主端口。
+
+```shell
+docker compose --env-file .env -f document/docker/docker-compose-agent.yml up --build
+```
+
+## Upstream And License
+
+本项目基于 [macrozheng/mall](https://github.com/macrozheng/mall) 扩展，保留上游版权和说明。代码继续遵循仓库中的 Apache License 2.0。以下为上游项目文档。
 
 <p>
   <a href="#公众号"><img src="http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/badge/%E5%85%AC%E4%BC%97%E5%8F%B7-macrozheng-blue.svg" alt="公众号"></a>

@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented non-secret placeholders only"
+regexTarget = "match"
+regexes = [
+  '''replace-with-runtime-secret''',
+  '''replace-with-strong-[a-z-]+'''
+]

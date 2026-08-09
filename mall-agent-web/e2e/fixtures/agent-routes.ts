@@ -3,7 +3,7 @@ import { expect, type Page, type Request, type Route } from '@playwright/test'
 const occurredAt = '2026-08-09T01:02:03Z'
 const expiresAt = '2099-08-09T02:02:03Z'
 
-export type AgentRouteScenario = 'main' | 'disconnect' | 'expired' | 'cancel' | 'rate-limited' | 'replayed'
+export type AgentRouteScenario = 'main' | 'disconnect' | 'expired' | 'cancel' | 'rate-limited' | 'replayed' | 'portfolio'
 
 export interface AgentRequestRecord {
   method: string
@@ -43,13 +43,14 @@ function pendingAction(scenario: AgentRouteScenario) {
 }
 
 function mainStream(scenario: AgentRouteScenario) {
+  const portfolio = scenario === 'portfolio'
   return event('message.started', 0, { status: 'STARTED' })
-    + event('message.delta', 1, { delta: '为你筛选了企业级开发本。<script>window.__xss = true</script>' })
+    + event('message.delta', 1, { delta: portfolio ? '已按预算、内存和开发用途筛选，并核验实时价格与库存。' : '为你筛选了企业级开发本。<script>window.__xss = true</script>' })
     + event('tool.started', 2, { toolName: 'searchProducts', toolCallId: 21, toolStatus: 'STARTED' })
     + event('tool.completed', 3, { toolName: 'searchProducts', toolCallId: 21, toolStatus: 'COMPLETED', durationMs: 128, resultCount: 2 })
     + event('artifact.product-cards', 4, {
       artifactType: 'product-cards', artifactId: 'products-1', products: [
-        { productId: 101, skuId: 202, name: 'ThinkBook 14+ &lt;img src=x onerror=alert(1)&gt;', subtitle: 'Java / AI 应用开发', imageUrl: null, price: 6999, stock: 12, inStock: true },
+        { productId: 101, skuId: 202, name: portfolio ? 'ThinkBook 14+ 企业开发本' : 'ThinkBook 14+ &lt;img src=x onerror=alert(1)&gt;', subtitle: 'Java / AI 应用开发', imageUrl: null, price: 6999, stock: 12, inStock: true },
         { productId: 102, skuId: 203, name: 'ThinkPad T14', subtitle: null, imageUrl: null, price: 7999, stock: 0, inStock: false },
       ],
     })

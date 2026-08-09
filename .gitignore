@@ -24,3 +24,4 @@ _upstream_download/
 mall-agent-web/test-results/
 mall-agent-web/playwright-report/
 mall-agent-web/blob-report/
+mall-agent-web/node_modules.stale-*/

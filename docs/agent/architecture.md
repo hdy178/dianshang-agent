@@ -1,0 +1,87 @@
+# Mall Shopping Agent Architecture
+
+## System Boundary
+
+The Agent is an additive bounded context inside the existing mall monolith. It does not bypass Portal identity, catalog, promotion or cart ownership rules.
+
+| Module | Responsibility |
+| --- | --- |
+| `mall-agent` | Agent API, orchestration, tool policy, pending actions, audit persistence, resilience and evaluation |
+| `mall-portal` | Authenticated identity and production adapters for catalog, promotion, preference cache and cart |
+| `mall-agent-web` | Vue workbench, SSE protocol client, artifacts, tool trace and explicit action confirmation |
+| MySQL | Conversations, messages, events, tool audits, feedback, pending actions and idempotent receipts |
+| Redis | Distributed request limits and preference cache; connectivity failures use explicit local fallback metrics |
+
+```mermaid
+flowchart LR
+    UI["Vue Agent workbench"] -->|"REST + SSE"| API["mall-agent API"]
+    API --> ORCH["AgentOrchestrator"]
+    ORCH --> MODEL["Qwen-compatible ChatModel"]
+    ORCH --> TOOLS["Six validated shopping tools"]
+    TOOLS --> PORTAL["mall-portal adapters"]
+    PORTAL --> COMMERCE["Catalog, promotion, preference, cart"]
+    ORCH --> AUDIT["JDBC audit and event store"]
+    API --> LIMIT["Member and IP rate limits"]
+    LIMIT --> REDIS["Redis with measured local fallback"]
+```
+
+## Tool Flow
+
+The model receives product facts only through registered tools. Every input is schema validated, every output is reduced before being returned to the model, and every call has a start/success/failure audit record.
+
+```mermaid
+sequenceDiagram
+    participant U as Authenticated member
+    participant A as Agent API
+    participant O as Orchestrator
+    participant M as ChatModel
+    participant T as Shopping tool
+    participant P as Portal adapter
+    U->>A: POST message
+    A->>O: memberId from trusted security context
+    O-->>U: message.started
+    O->>M: prompt + validated tool schemas
+    M-->>O: tool call
+    O-->>U: tool.started
+    O->>T: validated arguments
+    T->>P: owner-scoped commerce operation
+    P-->>T: authoritative result
+    T-->>O: reduced structured result
+    O-->>U: tool.completed + artifact
+    O->>M: tool response
+    M-->>O: final response
+    O-->>U: message.completed
+```
+
+## SSE Delivery
+
+Events are persisted before delivery and carry a monotonically increasing sequence. The web client stores the last accepted event ID and replays only the missing suffix after interruption. Duplicate or regressing event IDs are ignored.
+
+Terminal events are `message.completed` and `message.failed`. A disconnected browser does not cancel server execution; it can request `GET /agent/conversations/{conversationId}/messages/{messageId}/events` with `Last-Event-ID`.
+
+## Pending Action State
+
+`prepareAddToCart` never writes the cart. It creates an owner-scoped, expiring action and returns it to the UI for a separate authenticated confirmation request.
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: prepareAddToCart
+    PENDING --> CLAIMED: confirm and ownership check
+    CLAIMED --> EXECUTED: cart receipt committed
+    CLAIMED --> PENDING: upstream failure recorded
+    PENDING --> CANCELLED: explicit cancel
+    PENDING --> EXPIRED: TTL elapsed
+    EXECUTED --> EXECUTED: idempotent replay
+    CANCELLED --> [*]
+    EXPIRED --> [*]
+```
+
+## Runtime Profiles
+
+| Profile | Model | Storage and dependencies | Intended use |
+| --- | --- | --- | --- |
+| `local,agent-mock` | Deterministic local model | H2; no Docker, Redis or external key | Evaluation and demos |
+| `local` with `DASHSCOPE_API_KEY` | Qwen-compatible endpoint | H2 plus real model | Credentialed local smoke test |
+| `prod` | Qwen-compatible endpoint | MySQL, Redis and Portal commerce adapters | Production reference |
+
+Timeouts are enforced by bounded executors and dependency cancellation. Resilience4j opens separate model and tool circuits. The reference defaults are a 45-second turn budget, 3-second tool timeout, 20 requests/member/minute and 60 requests/IP/minute.
