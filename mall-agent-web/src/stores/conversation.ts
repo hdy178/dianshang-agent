@@ -3,6 +3,7 @@ import { createAgentClient, type AgentClient } from '../api/agent-client'
 import type {
   AgentSseEvent, ConversationDetail, ConversationSummary, PendingCartAction, ProductCard, ProductComparison, TokenUsage,
 } from '../api/agent-types'
+import { clearAgentCheckpoint, readAgentCheckpoint, writeAgentCheckpoint } from '../composables/useAgentReconnect'
 
 export interface ConversationMessage {
   id: number
@@ -47,6 +48,8 @@ interface ConversationState {
   lastSequence: number
   abortController: AbortController | null
   turnGeneration: number
+  recovering: boolean
+  recoveryAttempted: boolean
 }
 
 const clients = new WeakMap<object, AgentClient>()
@@ -60,7 +63,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
     assistantDraft: '', assistantMessages: [], busy: false, terminal: false,
     interrupted: false, errorCode: null, toolRuns: {}, products: [], comparison: null,
     pendingAction: null, usage: null, lastSequence: -1, abortController: null,
-    turnGeneration: 0,
+    turnGeneration: 0, recovering: false, recoveryAttempted: false,
   }),
   actions: {
     client(): AgentClient { return clients.get(this) ?? defaultClient },
@@ -71,6 +74,12 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         const page = await this.client().listConversations()
         this.conversations = page.items
         this.listStatus = page.items.length > 0 ? 'ready' : 'empty'
+        const checkpoint = readAgentCheckpoint()
+        if (checkpoint && this.activeConversationId === null) {
+          if (page.items.some(item => item.id === checkpoint.conversationId)) {
+            await this.selectConversation(checkpoint.conversationId, true)
+          } else clearAgentCheckpoint()
+        }
       } catch {
         this.listStatus = 'error'
       }
@@ -90,11 +99,11 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         return null
       } finally { this.creating = false }
     },
-    async selectConversation(conversationId: number) {
+    async selectConversation(conversationId: number, preserveCheckpoint = false) {
       const previousController = this.abortController
       this.turnGeneration += 1
       const selectionGeneration = this.turnGeneration
-      this.clearTurnState(true)
+      this.clearTurnState(true, preserveCheckpoint)
       previousController?.abort()
       this.activeConversationId = conversationId
       this.activeConversationTitle = this.conversations.find(item => item.id === conversationId)?.title ?? null
@@ -116,12 +125,21 @@ const internalUseConversationStore = defineStore('agent-conversation', {
           const latestAction = message.structuredContent.actions.at(-1)
           if (latestAction) this.pendingAction = latestAction
         }
+        if (preserveCheckpoint) {
+          const checkpoint = readAgentCheckpoint()
+          if (checkpoint?.conversationId === conversationId) {
+            this.activeMessageId = checkpoint.messageId
+            this.lastSequence = checkpoint.lastSequence
+            this.interrupted = true
+          } else clearAgentCheckpoint()
+        }
         this.detailStatus = 'ready'
       } catch {
         if (this.activeConversationId === conversationId && this.turnGeneration === selectionGeneration) this.detailStatus = 'error'
       }
     },
-    clearTurnState(clearAssistantHistory = false) {
+    clearTurnState(clearAssistantHistory = false, preserveCheckpoint = false) {
+      if (!preserveCheckpoint) clearAgentCheckpoint()
       this.activeMessageId = null
       this.traceId = null
       this.assistantDraft = ''
@@ -138,6 +156,8 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       this.lastSequence = -1
       this.abortController = null
       this.lastFailedContent = null
+      this.recovering = false
+      this.recoveryAttempted = false
     },
     beginTurn(conversationId: number) {
       const previousController = this.abortController
@@ -148,10 +168,10 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       this.busy = true
       this.abortController = new AbortController()
     },
-    reduce(event: AgentSseEvent) {
+    reduce(event: AgentSseEvent, allowSequenceGap = false) {
       if (event.sequence <= this.lastSequence) return
       if (this.terminal) return
-      if (this.lastSequence >= 0 && event.sequence > this.lastSequence + 1) {
+      if (!allowSequenceGap && this.lastSequence >= 0 && event.sequence > this.lastSequence + 1) {
         this.errorCode = 'SSE_SEQUENCE_GAP'
         this.interrupted = true
         this.busy = false
@@ -214,8 +234,18 @@ const internalUseConversationStore = defineStore('agent-conversation', {
           break
         case 'message.started': break
       }
+      if (this.terminal) clearAgentCheckpoint()
+      else writeAgentCheckpoint({
+        conversationId: this.activeConversationId,
+        messageId: this.activeMessageId,
+        lastSequence: this.lastSequence,
+      })
     },
-    abort() { this.abortController?.abort() },
+    abort() {
+      clearAgentCheckpoint()
+      this.recoveryAttempted = true
+      this.abortController?.abort()
+    },
     async send(conversationId: number, content: string): Promise<boolean> {
       this.beginTurn(conversationId)
       const controller = this.abortController
@@ -228,9 +258,13 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         }, controller?.signal)
       } catch (failure) {
         if (this.turnGeneration !== generation) return false
-        const error = failure as { code?: string, interrupted?: boolean, name?: string }
+        const error = failure as { code?: string, interrupted?: boolean, name?: string, status?: number | null }
         if (error.interrupted || error.code === 'REQUEST_ABORTED' || error.name === 'AbortError') {
           this.interrupted = true
+          this.errorCode = null
+        } else if (this.activeMessageId !== null && this.lastSequence >= 0 && error.status == null) {
+          this.interrupted = true
+          this.terminal = false
           this.errorCode = null
         } else {
           this.errorCode = error.code ?? 'STREAM_FAILED'
@@ -243,6 +277,58 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         }
       }
       return this.turnGeneration === generation
+    },
+    async recoverInterrupted(): Promise<boolean> {
+      if (this.recovering || this.recoveryAttempted || !this.interrupted || this.activeConversationId === null
+        || this.activeMessageId === null || this.lastSequence < 0) return false
+      const conversationId = this.activeConversationId
+      const messageId = this.activeMessageId
+      const after = this.lastSequence
+      const generation = this.turnGeneration
+      const controller = new AbortController()
+      this.recoveryAttempted = true
+      this.recovering = true
+      this.busy = true
+      this.errorCode = null
+      let baseline = true
+      const assistantCount = this.assistantMessages.length
+      try {
+        await this.client().replayEvents(conversationId, messageId, after, replayed => {
+          if (this.turnGeneration !== generation || this.activeConversationId !== conversationId
+            || this.activeMessageId !== messageId) return
+          if (replayed.sequence <= this.lastSequence) return
+          const previousSequence = this.lastSequence
+          this.reduce(replayed, baseline)
+          if (this.lastSequence !== previousSequence) baseline = false
+        }, controller.signal)
+        if (this.turnGeneration !== generation || this.activeConversationId !== conversationId) return false
+        if (!this.terminal) {
+          this.interrupted = true
+          this.errorCode = 'RECOVERY_INCOMPLETE'
+          return false
+        }
+        this.interrupted = false
+        if (this.assistantMessages.length > assistantCount && this.assistantDraft) {
+          this.messages.push({ id: -(Date.now() + 1), role: 'ASSISTANT', content: this.assistantDraft })
+        }
+        clearAgentCheckpoint()
+        return true
+      } catch (failure) {
+        if (this.turnGeneration !== generation || this.activeConversationId !== conversationId) return false
+        const error = failure as { status?: number, code?: string }
+        this.interrupted = true
+        if (error.status === 429 || error.code === 'RATE_LIMITED') this.errorCode = 'RECOVERY_RATE_LIMITED'
+        else if (error.status === 401 || error.status === 404 || error.code === 'INVALID_LAST_SEQUENCE') {
+          this.errorCode = 'RECOVERY_RESTART_REQUIRED'
+          clearAgentCheckpoint()
+        } else this.errorCode = 'RECOVERY_FAILED'
+        return false
+      } finally {
+        if (this.turnGeneration === generation) {
+          this.recovering = false
+          this.busy = false
+        }
+      }
     },
     async sendActive(content: string, appendUser = true): Promise<boolean> {
       if (this.busy || this.activeConversationId === null) return false
@@ -268,6 +354,12 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       const content = this.lastFailedContent
       if (!content || this.busy) return false
       return await this.sendActive(content, false)
+    },
+    async confirmPendingAction(actionId: number) {
+      return await this.client().confirmAction(actionId)
+    },
+    async cancelPendingAction(actionId: number) {
+      await this.client().cancelAction(actionId)
     },
   },
 })

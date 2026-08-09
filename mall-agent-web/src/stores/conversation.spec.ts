@@ -107,6 +107,23 @@ describe('conversation store reducer', () => {
     expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
   })
 
+  it('marks a live network loss after message identity as recoverable and retains its checkpoint', async () => {
+    const streamMessage = vi.fn(async (_conversationId, _content, onEvent: (value: AgentSseEvent) => void) => {
+      onEvent(event({ type: 'message.started', sequence: 0, status: 'STARTED' }))
+      onEvent(event({ type: 'message.delta', sequence: 1, delta: '已保留' }))
+      throw new AgentApiError('NETWORK_ERROR')
+    })
+    const store = useConversationStore({ streamMessage } as never)
+
+    await store.send(7, '帮我选')
+
+    expect(store.interrupted).toBe(true)
+    expect(store.terminal).toBe(false)
+    expect(store.errorCode).toBeNull()
+    expect(store.assistantDraft).toBe('已保留')
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBe('{"version":1,"conversationId":7,"messageId":9,"lastSequence":1}')
+  })
+
   it('ignores a late replay callback after a conversation selection invalidates its generation', async () => {
     let push!: (value: AgentSseEvent) => void
     let finish!: () => void
@@ -140,6 +157,56 @@ describe('conversation store reducer', () => {
     expect(store.errorCode).toBe(status === 429 ? 'RECOVERY_RATE_LIMITED' : 'RECOVERY_RESTART_REQUIRED')
     await expect(store.recoverInterrupted()).resolves.toBe(false)
     expect(replayEvents).toHaveBeenCalledOnce()
+  })
+
+  it('restores one matching owner-loaded startup checkpoint and removes a cross-conversation checkpoint', async () => {
+    const detail = {
+      id: 7, title: '恢复会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
+      createdAt: base.occurredAt, updatedAt: base.occurredAt,
+      messages: [{ id: 3, role: 'ASSISTANT', content: '已持久化内容', createdAt: base.occurredAt }],
+    }
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [{ ...detail, messages: undefined }], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async () => detail),
+    }
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":7,"messageId":9,"lastSequence":4}')
+    const store = useConversationStore(client as never)
+    await store.loadConversations()
+    expect(client.getConversation).toHaveBeenCalledWith(7)
+    expect(store).toMatchObject({ activeConversationId: 7, activeMessageId: 9, lastSequence: 4, interrupted: true })
+
+    setActivePinia(createPinia())
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":99,"messageId":9,"lastSequence":4}')
+    const other = useConversationStore({
+      listConversations: vi.fn(async () => ({ items: [{ ...detail, messages: undefined }], page: 0, size: 20, hasNext: false })),
+    } as never)
+    await other.loadConversations()
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it('closes incomplete and generic recovery failures with stable guidance', async () => {
+    const incomplete = useConversationStore({ replayEvents: vi.fn(async () => undefined) } as never)
+    Object.assign(incomplete, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, interrupted: true })
+    await expect(incomplete.recoverInterrupted()).resolves.toBe(false)
+    expect(incomplete.errorCode).toBe('RECOVERY_INCOMPLETE')
+
+    setActivePinia(createPinia())
+    const failed = useConversationStore({ replayEvents: vi.fn(async () => { throw new AgentApiError('NETWORK_ERROR') }) } as never)
+    Object.assign(failed, { activeConversationId: 7, activeMessageId: 9, lastSequence: 2, interrupted: true })
+    await expect(failed.recoverInterrupted()).resolves.toBe(false)
+    expect(failed.errorCode).toBe('RECOVERY_FAILED')
+  })
+
+  it('delegates action mutations only through the injected client', async () => {
+    const client = {
+      confirmAction: vi.fn(async () => ({ actionId: 5, cartItemId: null, quantity: 1, replayed: false })),
+      cancelAction: vi.fn(async () => undefined),
+    }
+    const store = useConversationStore(client as never)
+    await expect(store.confirmPendingAction(5)).resolves.toMatchObject({ actionId: 5 })
+    await expect(store.cancelPendingAction(5)).resolves.toBeUndefined()
+    expect(client.confirmAction).toHaveBeenCalledWith(5)
+    expect(client.cancelAction).toHaveBeenCalledWith(5)
   })
 
   it('does not invent a tool run for completion without a matching start', () => {

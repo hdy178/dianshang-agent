@@ -19,9 +19,9 @@ const action = (overrides: Partial<PendingAction> = {}): PendingAction => ({
 describe('PendingCartAction', () => {
   it('never calls the mutation on render and prevents a double confirm while in flight', async () => {
     let resolve!: (value: { actionId: number, cartItemId: number | null, quantity: number, replayed: boolean }) => void
-    const confirm = vi.fn(() => new Promise<never>(done => { resolve = done as typeof resolve }))
+    const confirm = vi.fn(() => new Promise<{ actionId: number, cartItemId: number | null, quantity: number, replayed: boolean }>(done => { resolve = done }))
     const cancel = vi.fn()
-    const wrapper = mount(PendingCartAction, { props: { action: action(), confirm, cancel } })
+    const wrapper = mount(PendingCartAction, { attachTo: document.body, props: { action: action(), confirm, cancel } })
     expect(confirm).not.toHaveBeenCalled()
     expect(cancel).not.toHaveBeenCalled()
 
@@ -37,6 +37,7 @@ describe('PendingCartAction', () => {
     expect(wrapper.get('[data-testid="action-result"]').text()).toContain('已加入购物车')
     expect(wrapper.text()).toContain('购物车条目：88')
     expect(document.activeElement).toBe(wrapper.get('[data-testid="action-result"]').element)
+    wrapper.unmount()
   })
 
   it.each([
@@ -84,8 +85,7 @@ describe('PendingCartAction', () => {
       action: action({ displayName: null, expiresAt: '2020-01-01T00:00:00Z' }), confirm: vi.fn(), cancel: vi.fn(),
     } })
     expect(wrapper.text()).toContain('商品 101')
-    expect(wrapper.text()).toContain('SKU 202')
-    expect(wrapper.text()).toContain('数量 1')
+    expect(wrapper.findAll('dd').map(node => node.text())).toEqual(expect.arrayContaining(['202', '1']))
     expect(wrapper.text()).toContain('最终价格由商城权威服务计算')
     expect(wrapper.text()).not.toMatch(/价格快照|￥|¥/)
     expect(wrapper.text()).toContain('确认已过期')

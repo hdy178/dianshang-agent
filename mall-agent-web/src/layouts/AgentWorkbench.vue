@@ -6,6 +6,7 @@ import ConversationHeader from '../components/conversation/ConversationHeader.vu
 import MessageComposer from '../components/conversation/MessageComposer.vue'
 import MessageList from '../components/conversation/MessageList.vue'
 import AgentTracePanel from '../components/trace/AgentTracePanel.vue'
+import PendingCartAction from '../components/actions/PendingCartAction.vue'
 import { resolveAgentRuntime } from '../config/runtime'
 import { useConversationStore } from '../stores/conversation'
 
@@ -43,6 +44,8 @@ async function send(content: string) {
 }
 
 function stop() { conversation.abort() }
+
+function recover() { void conversation.recoverInterrupted() }
 
 async function closeNavigation() {
   navigationOpen.value = false
@@ -149,6 +152,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateWidth))
             :interrupted="conversation.interrupted" :error-code="conversation.errorCode"
             :products="conversation.products" :comparison="conversation.comparison"
           />
+          <div v-if="conversation.interrupted && conversation.activeMessageId !== null && !conversation.recoveryAttempted" class="retry-row recovery-row">
+            <button data-testid="recover-response" class="button button-secondary" type="button" :disabled="conversation.recovering" @click="recover">
+              {{ conversation.recovering ? '正在恢复…' : '恢复响应' }}
+            </button>
+          </div>
           <div v-if="conversation.lastFailedContent && !conversation.busy" class="retry-row">
             <button data-testid="retry-message" class="button button-secondary" type="button" @click="conversation.retryFailed()">重试上次消息</button>
           </div>
@@ -162,6 +170,12 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateWidth))
           <AgentTracePanel
             :runs="Object.values(conversation.toolRuns)" :usage="conversation.usage"
             :closable="breakpoint !== 'desktop'" @close="closeTrace"
+          />
+          <PendingCartAction
+            v-if="conversation.pendingAction" :key="conversation.pendingAction.pendingActionId"
+            :action="conversation.pendingAction"
+            :confirm="conversation.confirmPendingAction"
+            :cancel="conversation.cancelPendingAction"
           />
         </aside>
       </div>

@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentClient } from '../api/agent-client'
+import type { AgentSseEvent } from '../api/agent-types'
 import AgentWorkbench from './AgentWorkbench.vue'
 import { useConversationStore } from '../stores/conversation'
 
@@ -226,5 +227,39 @@ describe('AgentWorkbench', () => {
     expect(wrapper.findAll('[data-testid="tool-run"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('这里展示服务端操作审计，不展示模型思维链')
     expect(wrapper.find('.insight-empty').exists()).toBe(false)
+  })
+
+  it('wires manual recovery and explicit cart approval through the injected store client', async () => {
+    const replayEvents = vi.fn(async (_conversationId, _messageId, _lastSequence, onEvent: (event: AgentSseEvent) => void) => {
+      onEvent({
+        type: 'message.completed', sequence: 3, traceId: 'trace-1', conversationId: 7, messageId: 9,
+        occurredAt: now, status: 'COMPLETED', latencyMs: 10, usage: null,
+      })
+    })
+    const confirmAction = vi.fn(async () => ({ actionId: 5, cartItemId: 88, quantity: 1, replayed: false }))
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [], page: 0, size: 20, hasNext: false })),
+      replayEvents, confirmAction, cancelAction: vi.fn(async () => undefined),
+    } as unknown as AgentClient
+    const store = useConversationStore(client)
+    Object.assign(store, {
+      activeConversationId: 7, activeMessageId: 9, lastSequence: 2, traceId: 'trace-1',
+      assistantDraft: '保留的回答', interrupted: true,
+      pendingAction: {
+        pendingActionId: 5, productId: 101, skuId: 202, quantity: 1, actionType: 'ADD_TO_CART',
+        status: 'PENDING', expiresAt: '2099-08-09T01:02:03Z', displayName: '企业开发本',
+      },
+    })
+    const wrapper = mount(AgentWorkbench, { props: { store } })
+    await flushPromises()
+    await wrapper.get('[data-testid="recover-response"]').trigger('click')
+    await flushPromises()
+    expect(replayEvents).toHaveBeenCalledWith(7, 9, 2, expect.any(Function), expect.any(AbortSignal))
+    expect(wrapper.text()).toContain('保留的回答')
+
+    await wrapper.get('[data-testid="confirm-cart"]').trigger('click')
+    await flushPromises()
+    expect(confirmAction).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain('已加入购物车')
   })
 })

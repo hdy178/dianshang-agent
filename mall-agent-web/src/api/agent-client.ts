@@ -216,6 +216,7 @@ export interface AgentClient {
   confirmAction(actionId: number): Promise<ActionConfirmation>
   cancelAction(actionId: number): Promise<void>
   streamMessage(conversationId: number, content: string, onEvent: (event: AgentSseEvent) => void, signal?: AbortSignal): Promise<void>
+  replayEvents(conversationId: number, messageId: number, lastSequence: number, onEvent: (event: AgentSseEvent) => void, signal?: AbortSignal): Promise<void>
 }
 
 export function createAgentClient(options: { fetch?: Fetch } = {}): AgentClient {
@@ -259,6 +260,23 @@ export function createAgentClient(options: { fetch?: Fetch } = {}): AgentClient 
         const response = await fetcher(`/agent/conversations/${id(conversationId)}/messages`, {
           method: 'POST', credentials: 'include', headers: jsonHeaders('text/event-stream'),
           body: JSON.stringify(input.data), ...(signal ? { signal } : {}),
+        })
+        if (!response.ok) throw await httpError(response)
+        const mediaType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
+        if (mediaType !== 'text/event-stream') throw new AgentProtocolError('INVALID_CONTENT_TYPE')
+        if (!response.body) throw new AgentProtocolError('MISSING_RESPONSE_BODY')
+        await consumeAgentStream(response.body, onEvent)
+      } catch (error) { normalizeFailure(error) }
+    },
+    async replayEvents(conversationId, messageId, lastSequence, onEvent, signal) {
+      try {
+        if (!Number.isSafeInteger(lastSequence) || lastSequence < 0) {
+          throw new AgentApiError('INVALID_LAST_SEQUENCE')
+        }
+        const response = await fetcher(`/agent/conversations/${id(conversationId)}/messages/${id(messageId)}/events`, {
+          method: 'GET', credentials: 'include',
+          headers: { Accept: 'text/event-stream', 'Last-Event-ID': String(lastSequence) },
+          ...(signal ? { signal } : {}),
         })
         if (!response.ok) throw await httpError(response)
         const mediaType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
