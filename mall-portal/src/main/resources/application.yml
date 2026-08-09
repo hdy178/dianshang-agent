@@ -57,6 +57,20 @@ springdoc:
     - group: 'mall-portal'
       packages-to-scan: com.macro.mall.portal.controller
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
 # 自定义redis key
 redis:
   database: mall

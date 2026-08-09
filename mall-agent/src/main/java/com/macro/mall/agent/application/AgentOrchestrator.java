@@ -9,6 +9,8 @@ import com.macro.mall.agent.domain.port.AgentMessageRepository;
 import com.macro.mall.agent.domain.port.AgentToolCallRepository;
 import com.macro.mall.agent.domain.port.ConversationRepository;
 import com.macro.mall.agent.infrastructure.ai.AgentSystemPrompt;
+import com.macro.mall.agent.infrastructure.metrics.AgentMetrics;
+import com.macro.mall.agent.infrastructure.resilience.AgentResilienceConfiguration.AgentResiliencePolicies;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,6 +24,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -56,6 +60,12 @@ public class AgentOrchestrator {
     private final AgentClock clock;
     private final AgentResponseAssembler assembler;
     private final AgentExecutionPool executionPool;
+
+    @Autowired(required = false)
+    private AgentMetrics metrics = AgentMetrics.noop();
+
+    @Autowired(required = false)
+    private AgentResiliencePolicies resilience = AgentResiliencePolicies.noop();
 
     public AgentOrchestrator(ChatModel chatModel, ShoppingToolFactory toolFactory,
                              ConversationRepository conversations, AgentMessageRepository messages,
@@ -284,41 +294,45 @@ public class AgentOrchestrator {
                                      Sinks.Many<AgentEvent> sink,
                                      StringBuilder assistantContent,
                                      AtomicLong firstTokenMs) {
+        long startedNanos = System.nanoTime();
         AgentExecutionPool.Execution<ChatResponse> execution;
         try {
             execution = executionPool.submit(() -> {
-                AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
-                Flux<ChatResponse> raw = chatModel.stream(prompt)
-                        .doOnNext(chunk -> appendRawText(chunk, state, sink, assistantContent,
-                                firstTokenMs));
-                new MessageAggregator().aggregate(raw, aggregated::set).blockLast();
-                return aggregated.get();
+                return resilience.model(() -> {
+                    AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
+                    Flux<ChatResponse> raw = chatModel.stream(prompt)
+                            .doOnNext(chunk -> appendRawText(chunk, state, sink, assistantContent,
+                                    firstTokenMs));
+                    new MessageAggregator().aggregate(raw, aggregated::set).blockLast();
+                    return aggregated.get();
+                });
             });
         } catch (RejectedExecutionException rejected) {
-            return new ModelResult(null, "AGENT_BUSY");
+            return recordModel(new ModelResult(null, "AGENT_BUSY"), startedNanos);
         }
         boolean registered = state.registerDependency(execution);
         try {
             if (!registered) {
                 boolean joined = state.cancelDependency(execution,
                         CANCELLATION_JOIN_BUDGET);
-                return cancelledModelResult(joined);
+                return recordModel(cancelledModelResult(joined), startedNanos);
             }
             execution.awaitOutcome();
             Throwable failure = execution.failure();
             if (failure == null) {
-                return new ModelResult(execution.result(), null);
+                return recordModel(new ModelResult(execution.result(), null), startedNanos);
             }
-            return new ModelResult(null, containsTimeout(failure)
-                    ? "MODEL_TIMEOUT" : "MODEL_CALL_FAILED");
+            return recordModel(new ModelResult(null, containsTimeout(failure)
+                    ? "MODEL_TIMEOUT" : containsCircuitOpen(failure)
+                    ? "MODEL_CIRCUIT_OPEN" : "MODEL_CALL_FAILED"), startedNanos);
         } catch (InterruptedException interrupted) {
             state.requestTurnCancellation();
             boolean joined = state.cancelDependency(execution, CANCELLATION_JOIN_BUDGET);
             Thread.currentThread().interrupt();
-            return cancelledModelResult(joined);
+            return recordModel(cancelledModelResult(joined), startedNanos);
         } catch (CancellationException cancelled) {
-            return cancelledModelResult(state.cancelDependency(execution,
-                    CANCELLATION_JOIN_BUDGET));
+            return recordModel(cancelledModelResult(state.cancelDependency(execution,
+                    CANCELLATION_JOIN_BUDGET)), startedNanos);
         } finally {
             state.clearDependency(execution);
         }
@@ -350,42 +364,43 @@ public class AgentOrchestrator {
                                    ExecutionState state) {
         long startedNanos = System.nanoTime();
         long sideEffectEpochBeforeCall = state.sideEffectEpoch();
+        String toolName = callback.getToolDefinition().name();
         AgentExecutionPool.Execution<String> execution;
         try {
-            execution = executionPool.submit(() -> callback.call(arguments));
+            execution = executionPool.submit(() -> resilience.tool(() -> callback.call(arguments)));
         } catch (RejectedExecutionException rejected) {
-            return new ToolResult(null, "AGENT_BUSY", elapsedMillis(startedNanos));
+            return recordTool(toolName, new ToolResult(null, "AGENT_BUSY", elapsedMillis(startedNanos)), startedNanos);
         }
         boolean registered = state.registerDependency(execution);
         try {
             if (!registered) {
-                return cancelledToolResult(state.cancelDependency(execution,
-                        CANCELLATION_JOIN_BUDGET), startedNanos);
+                return recordTool(toolName, cancelledToolResult(state.cancelDependency(execution,
+                        CANCELLATION_JOIN_BUDGET), startedNanos), startedNanos);
             }
             if (execution.awaitOutcome(properties.toolTimeout())) {
-                return completedToolResult(execution.result(), execution.failure(), startedNanos);
+                return recordTool(toolName, completedToolResult(execution.result(), execution.failure(), startedNanos), startedNanos);
             }
             state.requestToolCancellation();
             boolean joined = state.cancelDependency(execution, CANCELLATION_JOIN_BUDGET);
             if (!joined) {
-                return new ToolResult(null, "TOOL_CANCELLATION_PENDING",
-                        elapsedMillis(startedNanos));
+                return recordTool(toolName, new ToolResult(null, "TOOL_CANCELLATION_PENDING",
+                        elapsedMillis(startedNanos)), startedNanos);
             }
             if (state.sideEffectEpoch() != sideEffectEpochBeforeCall
                     && execution.failure() == null) {
                 state.clearToolCancellation();
-                return new ToolResult(execution.result() == null ? "{}" : execution.result(),
-                        null, elapsedMillis(startedNanos));
+                return recordTool(toolName, new ToolResult(execution.result() == null ? "{}" : execution.result(),
+                        null, elapsedMillis(startedNanos)), startedNanos);
             }
-            return new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis());
+            return recordTool(toolName, new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis()), startedNanos);
         } catch (InterruptedException interrupted) {
             state.requestTurnCancellation();
             boolean joined = state.cancelDependency(execution, CANCELLATION_JOIN_BUDGET);
             Thread.currentThread().interrupt();
-            return cancelledToolResult(joined, startedNanos);
+            return recordTool(toolName, cancelledToolResult(joined, startedNanos), startedNanos);
         } catch (CancellationException cancelled) {
-            return cancelledToolResult(state.cancelDependency(execution,
-                    CANCELLATION_JOIN_BUDGET), startedNanos);
+            return recordTool(toolName, cancelledToolResult(state.cancelDependency(execution,
+                    CANCELLATION_JOIN_BUDGET), startedNanos), startedNanos);
         } finally {
             state.clearDependency(execution);
         }
@@ -406,7 +421,33 @@ public class AgentOrchestrator {
         if (containsTimeout(failure)) {
             return new ToolResult(null, "TOOL_TIMEOUT", properties.toolTimeout().toMillis());
         }
-        return new ToolResult(null, "TOOL_EXECUTION_FAILED", elapsedMillis(startedNanos));
+        return new ToolResult(null, containsCircuitOpen(failure)
+                ? "TOOL_CIRCUIT_OPEN" : "TOOL_EXECUTION_FAILED", elapsedMillis(startedNanos));
+    }
+
+    private ModelResult recordModel(ModelResult result, long startedNanos) {
+        String status = result.succeeded() ? "success"
+                : result.errorCode().contains("TIMEOUT") ? "timeout"
+                : result.errorCode().contains("CIRCUIT") ? "degraded" : "failed";
+        metrics.modelFinished(properties.model(), status,
+                Duration.ofMillis(elapsedMillis(startedNanos)), 0, 0);
+        if (result.errorCode() != null && result.errorCode().contains("CIRCUIT")) {
+            metrics.circuitOpened("model");
+            metrics.degraded(result.errorCode());
+        }
+        return result;
+    }
+
+    private ToolResult recordTool(String tool, ToolResult result, long startedNanos) {
+        String status = result.succeeded() ? "success"
+                : result.errorCode().contains("TIMEOUT") ? "timeout"
+                : result.errorCode().contains("CIRCUIT") ? "degraded" : "failed";
+        metrics.toolFinished(tool, status, Duration.ofMillis(elapsedMillis(startedNanos)));
+        if (result.errorCode() != null && result.errorCode().contains("CIRCUIT")) {
+            metrics.circuitOpened("tool");
+            metrics.degraded(result.errorCode());
+        }
+        return result;
     }
 
     private List<Message> buildHistory(AgentTurnCommand command, long pendingAssistantId) {
@@ -504,6 +545,17 @@ public class AgentOrchestrator {
         Throwable current = failure;
         for (int depth = 0; current != null && depth < 12; depth++) {
             if (current instanceof RejectedExecutionException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static boolean containsCircuitOpen(Throwable failure) {
+        Throwable current = failure;
+        for (int depth = 0; current != null && depth < 12; depth++) {
+            if (current instanceof CallNotPermittedException) {
                 return true;
             }
             current = current.getCause();

@@ -13,6 +13,30 @@ mall:
     pending-action-ttl: ${AGENT_PENDING_ACTION_TTL:10m}
     conversation-retention-days: ${AGENT_RETENTION_DAYS:90}
     mock-enabled: false
+    rate-limit:
+      member-requests: ${AGENT_MEMBER_REQUESTS_PER_MINUTE:20}
+      ip-requests: ${AGENT_IP_REQUESTS_PER_MINUTE:60}
+      window: 60s
+      redis-enabled: ${AGENT_RATE_LIMIT_REDIS_ENABLED:true}
+resilience4j:
+  circuitbreaker:
+    instances:
+      qwen:
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+      commerceTool:
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+  timelimiter:
+    instances:
+      qwen:
+        timeout-duration: 20s
+      commerceTool:
+        timeout-duration: 3s
 ---
 spring:
   config:

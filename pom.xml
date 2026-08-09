@@ -57,6 +57,7 @@
         <commons-lang3.version>3.20.0</commons-lang3.version>
         <bouncycastle.version>1.84</bouncycastle.version>
         <spring-ai.version>1.1.8</spring-ai.version>
+        <resilience4j.version>2.3.0</resilience4j.version>
     </properties>
 
     <dependencies>
