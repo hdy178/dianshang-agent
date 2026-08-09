@@ -124,6 +124,74 @@ describe('conversation store reducer', () => {
     expect(sessionStorage.getItem('mall.agent.reconnect')).toBe('{"version":1,"conversationId":7,"messageId":9,"lastSequence":1}')
   })
 
+  it('freezes a live turn immediately when stop wins against an abort-ignoring stream', async () => {
+    let emit!: (value: AgentSseEvent) => void
+    let release!: () => void
+    let signal: AbortSignal | undefined
+    const streamMessage = vi.fn(async (_conversationId, _content, onEvent: (value: AgentSseEvent) => void, currentSignal?: AbortSignal) => {
+      emit = onEvent
+      signal = currentSignal
+      onEvent(event({ type: 'message.started', sequence: 0, status: 'STARTED' }))
+      onEvent(event({ type: 'message.delta', sequence: 1, delta: '停止前' }))
+      await new Promise<void>(resolve => { release = resolve })
+    })
+    const store = useConversationStore({ streamMessage } as never)
+    const turn = store.send(7, '停止测试')
+    expect(store.busy).toBe(true)
+
+    store.abort()
+    expect(signal?.aborted).toBe(true)
+    emit(event({ type: 'message.delta', sequence: 2, delta: '绝不能出现' }))
+    emit(event({ type: 'tool.started', sequence: 3, toolCallId: 33, toolName: 'searchProducts', toolStatus: 'STARTED' }))
+    emit(event({ type: 'action.required', sequence: 4, action: { pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: base.occurredAt } }))
+    emit(event({ type: 'message.completed', sequence: 5, status: 'COMPLETED', latencyMs: 5, usage: null }))
+    release()
+
+    await expect(turn).resolves.toBe(false)
+    expect(store).toMatchObject({
+      assistantDraft: '停止前', lastSequence: 1, toolRuns: {}, pendingAction: null,
+      busy: false, interrupted: true, terminal: true, recovering: false,
+    })
+    expect(store.assistantMessages).toEqual([])
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it('owns and aborts a manual replay controller, freezing all late replay events', async () => {
+    let emit!: (value: AgentSseEvent) => void
+    let release!: () => void
+    let signal: AbortSignal | undefined
+    const replayEvents = vi.fn(async (_conversationId, _messageId, _lastSequence, onEvent: (value: AgentSseEvent) => void, currentSignal?: AbortSignal) => {
+      emit = onEvent
+      signal = currentSignal
+      await new Promise<void>(resolve => { release = resolve })
+    })
+    const store = useConversationStore({ replayEvents } as never)
+    Object.assign(store, {
+      activeConversationId: 7, activeMessageId: 9, lastSequence: 1,
+      assistantDraft: '恢复前', interrupted: true,
+    })
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":7,"messageId":9,"lastSequence":1}')
+    const recovery = store.recoverInterrupted()
+    expect(store.busy).toBe(true)
+
+    store.abort()
+    expect(signal?.aborted).toBe(true)
+    emit(event({ type: 'message.delta', sequence: 2, delta: '绝不能恢复' }))
+    emit(event({ type: 'tool.started', sequence: 3, toolCallId: 44, toolName: 'searchProducts', toolStatus: 'STARTED' }))
+    emit(event({ type: 'action.required', sequence: 4, action: { pendingActionId: 6, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: base.occurredAt } }))
+    emit(event({ type: 'message.completed', sequence: 5, status: 'COMPLETED', latencyMs: 5, usage: null }))
+    release()
+
+    await expect(recovery).resolves.toBe(false)
+    expect(store).toMatchObject({
+      assistantDraft: '恢复前', lastSequence: 1, toolRuns: {}, pendingAction: null,
+      busy: false, interrupted: true, terminal: true, recovering: false,
+    })
+    expect(store.assistantMessages).toEqual([])
+    expect(store.messages).toEqual([])
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
   it('ignores a late replay callback after a conversation selection invalidates its generation', async () => {
     let push!: (value: AgentSseEvent) => void
     let finish!: () => void
@@ -163,7 +231,7 @@ describe('conversation store reducer', () => {
     const detail = {
       id: 7, title: '恢复会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
       createdAt: base.occurredAt, updatedAt: base.occurredAt,
-      messages: [{ id: 3, role: 'ASSISTANT', content: '已持久化内容', createdAt: base.occurredAt }],
+      messages: [{ id: 9, role: 'ASSISTANT', content: '', totalLatencyMs: null, errorCode: null, createdAt: base.occurredAt }],
     }
     const client = {
       listConversations: vi.fn(async () => ({ items: [{ ...detail, messages: undefined }], page: 0, size: 20, hasNext: false })),
@@ -181,6 +249,29 @@ describe('conversation store reducer', () => {
       listConversations: vi.fn(async () => ({ items: [{ ...detail, messages: undefined }], page: 0, size: 20, hasNext: false })),
     } as never)
     await other.loadConversations()
+    expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
+  })
+
+  it.each([
+    ['deleted', []],
+    ['user message', [{ id: 9, role: 'USER', content: '用户输入', totalLatencyMs: null, errorCode: null, createdAt: base.occurredAt }]],
+    ['completed assistant', [{ id: 9, role: 'ASSISTANT', content: '已完成', totalLatencyMs: 20, errorCode: null, createdAt: base.occurredAt }]],
+    ['failed assistant', [{ id: 9, role: 'ASSISTANT', content: '', totalLatencyMs: 20, errorCode: 'MODEL_FAILED', createdAt: base.occurredAt }]],
+  ])('rejects a same-conversation %s checkpoint that is not a pending assistant', async (_name, messages) => {
+    const detail = {
+      id: 7, title: '会话', status: 'ACTIVE', modelMode: 'AI', lastActiveAt: base.occurredAt,
+      createdAt: base.occurredAt, updatedAt: base.occurredAt, messages,
+    }
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [{ ...detail, messages: undefined }], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async () => detail),
+    }
+    sessionStorage.setItem('mall.agent.reconnect', '{"version":1,"conversationId":7,"messageId":9,"lastSequence":4}')
+    const store = useConversationStore(client as never)
+
+    await store.loadConversations()
+
+    expect(store).toMatchObject({ activeConversationId: 7, activeMessageId: null, lastSequence: -1, interrupted: false })
     expect(sessionStorage.getItem('mall.agent.reconnect')).toBeNull()
   })
 

@@ -15,6 +15,7 @@ export interface AgentRequestRecord {
 export interface AgentRouteFixture {
   requests: AgentRequestRecord[]
   actionCalls(kind: 'confirm' | 'cancel'): AgentRequestRecord[]
+  assertRequestSequence(expected: string[]): void
   assertSafeRequests(): void
 }
 
@@ -149,6 +150,10 @@ export async function installAgentRoutes(page: Page, scenario: AgentRouteScenari
   return {
     requests,
     actionCalls(kind) { return requests.filter(item => item.pathname === `/agent/actions/5/${kind}`) },
+    assertRequestSequence(expected) {
+      const actual = requests.map(request => `${request.method} ${request.pathname}`)
+      expect(actual, `Unexpected Agent request sequence:\n${actual.join('\n')}`).toEqual(expected)
+    },
     assertSafeRequests() {
       for (const request of requests) {
         expect(request.headers.authorization, `${request.method} ${request.pathname} must not add Authorization`).toBeUndefined()

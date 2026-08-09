@@ -21,6 +21,22 @@ describe('MessageList', () => {
     expect(wrapper.text()).toContain(message)
   })
 
+  it.each([
+    ['RECOVERY_RESTART_REQUIRED', '无法恢复本次响应，请重新发送请求'],
+    ['RECOVERY_RATE_LIMITED', '恢复请求过于频繁，请稍后重试'],
+    ['SSE_SEQUENCE_GAP', '响应数据异常，请重新发送请求'],
+    ['MALFORMED_EVENT_JSON', '响应数据异常，请重新发送请求'],
+    ['Bearer secret-response-message', '消息发送失败，请稍后重试'],
+  ])('maps %s to safe guidance without rendering the raw code', (errorCode, guidance) => {
+    const wrapper = mount(MessageList, {
+      props: { messages: [], assistantDraft: '已保留', busy: false, errorCode },
+    })
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain(guidance)
+    expect(wrapper.text()).not.toContain(errorCode)
+    expect(wrapper.html()).not.toContain('secret-response-message')
+  })
+
   it('does not steal scroll when reading history and offers return-to-latest', async () => {
     const wrapper = mount(MessageList, { props: { messages: [], assistantDraft: '', busy: false } })
     const viewport = wrapper.get('[data-testid="message-scroll"]')

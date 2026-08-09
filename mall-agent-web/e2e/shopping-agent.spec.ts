@@ -29,6 +29,10 @@ test('completes an auditable recommendation and one explicit cart confirmation',
   expect(fixture.actionCalls('confirm')).toHaveLength(1)
   expect(JSON.parse(fixture.requests.find(request => request.pathname === '/agent/conversations' && request.method === 'POST')?.body ?? '{}'))
     .toEqual({ title: '预算 7000，推荐 Java AI 开发本' })
+  fixture.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
+  ])
   fixture.assertSafeRequests()
 })
 
@@ -38,6 +42,10 @@ test('maps a replayed receipt without duplicating cart state', async ({ page }) 
   await expect(page.getByText('该操作已完成')).toBeVisible()
   await expect(page.getByText(/购物车条目/)).toHaveCount(0)
   expect(fixture.actionCalls('confirm')).toHaveLength(1)
+  fixture.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
+  ])
   fixture.assertSafeRequests()
 })
 
@@ -47,6 +55,10 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   await expect(page.getByText('操作已取消')).toBeVisible()
   expect(cancelled.actionCalls('cancel')).toHaveLength(1)
   expect(cancelled.actionCalls('confirm')).toHaveLength(0)
+  cancelled.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages', 'POST /agent/actions/5/cancel',
+  ])
   cancelled.assertSafeRequests()
 
   await page.unrouteAll({ behavior: 'wait' })
@@ -54,6 +66,10 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   await expect(page.getByText('确认已过期，请重新发起请求')).toBeVisible()
   await expect(page.getByTestId('confirm-cart')).toBeDisabled()
   expect(expired.actionCalls('confirm')).toHaveLength(0)
+  expired.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages',
+  ])
 
   await page.unrouteAll({ behavior: 'wait' })
   const limited = await sendRequest(page, 'rate-limited')
@@ -62,6 +78,10 @@ test('supports explicit cancel, expired lock and retryable rate limiting', async
   await expect(page.getByText('追踪编号：trace-rate-001')).toBeVisible()
   await expect(page.getByText('raw internal limit details')).toHaveCount(0)
   await expect(page.getByTestId('confirm-cart')).toBeEnabled()
+  limited.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
+  ])
   limited.assertSafeRequests()
 })
 
@@ -78,6 +98,10 @@ test('manually replays one suffix after interruption without duplicate content',
   expect(replay?.headers['last-event-id']).toBe('1')
   expect(replay?.body).toBeNull()
   await expect(page.getByTestId('recover-response')).toHaveCount(0)
+  fixture.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages', 'GET /agent/conversations/7/messages/9/events',
+  ])
   fixture.assertSafeRequests()
 })
 
@@ -91,6 +115,10 @@ test('keeps confirmation keyboard-operable inside mobile and tablet audit drawer
   await page.keyboard.press('Enter')
   await expect(page.getByText('已加入购物车')).toBeVisible()
   expect(mobile.actionCalls('confirm')).toHaveLength(1)
+  mobile.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages', 'POST /agent/actions/5/confirm',
+  ])
 
   await page.unrouteAll({ behavior: 'wait' })
   await page.setViewportSize({ width: 1100, height: 800 })
@@ -101,5 +129,9 @@ test('keeps confirmation keyboard-operable inside mobile and tablet audit drawer
   await page.keyboard.press('Enter')
   await expect(page.getByText('操作已取消')).toBeVisible()
   expect(tablet.actionCalls('cancel')).toHaveLength(1)
+  tablet.assertRequestSequence([
+    'GET /agent/conversations', 'POST /agent/conversations', 'GET /agent/conversations/7',
+    'POST /agent/conversations/7/messages', 'POST /agent/actions/5/cancel',
+  ])
   tablet.assertSafeRequests()
 })
