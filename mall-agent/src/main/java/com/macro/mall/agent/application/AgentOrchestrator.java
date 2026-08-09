@@ -197,9 +197,11 @@ public class AgentOrchestrator {
             }
             Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
             if (usage != null) {
-                inputTokens = addTokens(inputTokens, nullableToken(usage.getPromptTokens()));
-                outputTokens = addTokens(outputTokens,
-                        nullableToken(usage.getCompletionTokens()));
+                int promptTokens = nullableToken(usage.getPromptTokens());
+                int completionTokens = nullableToken(usage.getCompletionTokens());
+                inputTokens = addTokens(inputTokens, promptTokens);
+                outputTokens = addTokens(outputTokens, completionTokens);
+                metrics.modelTokens(properties.model(), promptTokens, completionTokens);
             }
             AssistantMessage output = response.getResult().getOutput();
             if (!output.hasToolCalls()) {
@@ -349,7 +351,10 @@ public class AgentOrchestrator {
                 || state.turnCancellationRequested()) {
             return;
         }
-        firstTokenMs.compareAndSet(-1L, state.elapsedMillis());
+        long elapsed = state.elapsedMillis();
+        if (firstTokenMs.compareAndSet(-1L, elapsed)) {
+            metrics.firstToken(Duration.ofMillis(elapsed), "success");
+        }
         assistantContent.append(delta);
         persist(sink, AgentEvents.delta(state.conversationId(), state.assistantMessageId(),
                 state.nextSequence(), state.traceId(), delta, clock.now()), state);

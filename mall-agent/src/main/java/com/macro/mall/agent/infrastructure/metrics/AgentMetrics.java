@@ -55,6 +55,12 @@ public class AgentMetrics {
         token("output", safeModel, outputTokens);
     }
 
+    public void modelTokens(String model, int inputTokens, int outputTokens) {
+        String safeModel = bounded(model, "unknown");
+        token("input", safeModel, inputTokens);
+        token("output", safeModel, outputTokens);
+    }
+
     public void toolFinished(String tool, String status, Duration duration) {
         String safeTool = bounded(tool, "unknown");
         String safeStatus = boundedEnum(status, STATUSES, "failed");

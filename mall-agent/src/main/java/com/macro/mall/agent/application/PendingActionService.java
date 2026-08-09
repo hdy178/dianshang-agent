@@ -6,11 +6,13 @@ import com.macro.mall.agent.domain.model.CommerceModels.CartActionPayload;
 import com.macro.mall.agent.domain.model.CommerceModels.CartMutationResult;
 import com.macro.mall.agent.domain.model.PendingAction;
 import com.macro.mall.agent.domain.port.CartPort;
+import com.macro.mall.agent.infrastructure.metrics.AgentMetrics;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -21,6 +23,9 @@ public class PendingActionService {
     private final CartPort cartPort;
     private final AgentClock clock;
     private final Duration pendingActionTtl;
+
+    @Autowired(required = false)
+    private AgentMetrics metrics = AgentMetrics.noop();
 
     public PendingActionService(PendingActionTransactionCoordinator transactions,
                                 PendingActionFailureRecorder failureRecorder,
@@ -62,6 +67,7 @@ public class PendingActionService {
         Instant now = clock.now();
         ConfirmationClaim claim = transactions.claim(actionId, memberId, now);
         if (claim.replayed()) {
+            metrics.confirmation("replayed");
             return ActionConfirmation.replayed(claim.actionId());
         }
 
@@ -73,16 +79,19 @@ public class PendingActionService {
                     : confirmed.toConfirmedCartAction());
         } catch (RuntimeException cartFailure) {
             failureRecorder.record(confirmed.id(), confirmed.memberId(), confirmed.version(), now);
+            metrics.confirmation("failed");
             throw AgentApplicationException.badGateway("CART_EXECUTION_FAILED");
         }
 
         transactions.markExecuted(confirmed, now);
+        metrics.confirmation(result.replayed() ? "replayed" : "confirmed");
         return ActionConfirmation.executed(confirmed.id(), result.cartItemId(), result.quantity(),
                 result.replayed());
     }
 
     public void cancel(long actionId, long memberId) {
         transactions.cancel(actionId, memberId, clock.now());
+        metrics.confirmation("cancelled");
     }
 
     private static boolean isDuplicateKey(DataAccessException failure) {
