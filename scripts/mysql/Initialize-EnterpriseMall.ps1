@@ -10,13 +10,68 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $startScript = Join-Path $PSScriptRoot 'Start-EnterpriseMySql.ps1'
 $sqlFile = Join-Path $repoRoot 'document\sql\mall.sql'
-$runtimeCredentialsFile = Join-Path $repoRoot '.runtime\mysql-enterprise\credentials.psd1'
+$runtimeCredentialsFile = Join-Path $env:LOCALAPPDATA 'MallEnterprise\mysql-enterprise\credentials.psd1'
 $database = 'mall_enterprise'
+
+function Invoke-BoundedProcess {
+    param(
+        [string]$FilePath,
+        [string[]]$Arguments,
+        [int]$TimeoutSeconds,
+        [string]$Description,
+        [string]$StandardInputPath
+    )
+
+    $inputStream = $null
+    try {
+        $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $startInfo.FileName = $FilePath
+        $startInfo.Arguments = $Arguments -join ' '
+        $startInfo.UseShellExecute = $false
+        $startInfo.CreateNoWindow = $true
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.RedirectStandardError = $true
+        $startInfo.RedirectStandardInput = -not [string]::IsNullOrWhiteSpace($StandardInputPath)
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo = $startInfo
+        if (-not $process.Start()) {
+            throw "$Description could not be started."
+        }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        if ($startInfo.RedirectStandardInput) {
+            $inputStream = [System.IO.File]::OpenRead($StandardInputPath)
+            $inputStream.CopyTo($process.StandardInput.BaseStream)
+            $process.StandardInput.Close()
+        }
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+            $process.WaitForExit()
+            throw "$Description timed out after $TimeoutSeconds seconds."
+        }
+        $process.WaitForExit()
+        $stdout = [string]$stdoutTask.GetAwaiter().GetResult()
+        $stderr = [string]$stderrTask.GetAwaiter().GetResult()
+        $exitCode = $process.ExitCode
+        if ($exitCode -ne 0) {
+            $detail = $stderr.Trim()
+            if ([string]::IsNullOrWhiteSpace($detail)) {
+                throw "$Description failed with exit code $exitCode."
+            }
+            throw "$Description failed: $detail"
+        }
+        return $stdout.TrimEnd()
+    } finally {
+        if ($null -ne $inputStream) {
+            $inputStream.Dispose()
+        }
+    }
+}
 
 function Invoke-MySql {
     param(
         [string]$Client,
-        [string]$Host,
+        [string]$ServerHost,
         [int]$Port,
         [string]$Username,
         [AllowNull()][string]$Password,
@@ -30,7 +85,7 @@ function Invoke-MySql {
         } else {
             $env:MYSQL_PWD = $Password
         }
-        $output = & $Client --protocol=TCP "--host=$Host" "--port=$Port" "--user=$Username" --connect-timeout=5 --batch --skip-column-names --silent --execute=$Sql
+        $output = & $Client --protocol=TCP "--host=$ServerHost" "--port=$Port" "--user=$Username" --connect-timeout=5 --batch --skip-column-names --silent --execute=$Sql
         if ($LASTEXITCODE -ne 0) {
             throw 'MySQL command failed.'
         }
@@ -47,7 +102,7 @@ function Invoke-MySql {
 function Invoke-MySqlImport {
     param(
         [string]$Client,
-        [string]$Host,
+        [string]$ServerHost,
         [int]$Port,
         [string]$Username,
         [string]$Password
@@ -56,14 +111,10 @@ function Invoke-MySqlImport {
     $previousPassword = $env:MYSQL_PWD
     try {
         $env:MYSQL_PWD = $Password
-        $process = Start-Process -FilePath $Client -ArgumentList @('--protocol=TCP', "--host=$Host", "--port=$Port", "--user=$Username", '--connect-timeout=5', '--default-character-set=utf8mb4', "--database=$database") -RedirectStandardInput $sqlFile -NoNewWindow -PassThru
-        if (-not $process.WaitForExit(55000)) {
-            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-            throw 'Legacy mall.sql import timed out after 55 seconds.'
-        }
-        if ($process.ExitCode -ne 0) {
-            throw 'Legacy mall.sql import failed.'
-        }
+        Invoke-BoundedProcess -FilePath $Client -Arguments @(
+            '--protocol=TCP', "--host=$ServerHost", "--port=$Port", "--user=$Username",
+            '--connect-timeout=5', '--default-character-set=utf8mb4', "--database=$database"
+        ) -TimeoutSeconds 55 -Description 'Legacy mall.sql import' -StandardInputPath $sqlFile | Out-Null
     } finally {
         if ($null -eq $previousPassword) {
             Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
@@ -126,7 +177,7 @@ if (-not $ForceLocal) {
 
         $client = Resolve-MySqlClient -RequestedBin $MySqlBin
         try {
-            Invoke-MySql -Client $client -Host $adminHost -Port $adminPort -Username $adminUsername -Password $adminPassword -Sql 'SELECT 1;' | Out-Null
+            Invoke-MySql -Client $client -ServerHost $adminHost -Port $adminPort -Username $adminUsername -Password $adminPassword -Sql 'SELECT 1;' | Out-Null
             $context = [pscustomobject]@{
                 Client = $client; Host = $adminHost; Port = $adminPort; RootUsername = $adminUsername; RootPassword = $adminPassword
                 ApplicationUsername = $applicationUsername; ApplicationPassword = $applicationPassword; Local = $false
@@ -162,22 +213,22 @@ ALTER USER '$escapedUsername'@'127.0.0.1' IDENTIFIED BY '$escapedPassword';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES ON ``$database``.* TO '$escapedUsername'@'127.0.0.1';
 FLUSH PRIVILEGES;
 "@
-Invoke-MySql -Client $context.Client -Host $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql $bootstrapSql | Out-Null
+Invoke-MySql -Client $context.Client -ServerHost $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql $bootstrapSql | Out-Null
 
-$coreTableCount = [int]((Invoke-MySql -Client $context.Client -Host $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$database' AND table_name IN ('pms_product', 'oms_order', 'ums_member');") | Select-Object -First 1)
+$coreTableCount = [int]((Invoke-MySql -Client $context.Client -ServerHost $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$database' AND table_name IN ('pms_product', 'oms_order', 'ums_member');") | Select-Object -First 1)
 if ($coreTableCount -ne 3) {
-    Invoke-MySqlImport -Client $context.Client -Host $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword
+    Invoke-MySqlImport -Client $context.Client -ServerHost $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword
 }
 
-$nonUtf8Tables = @(Invoke-MySql -Client $context.Client -Host $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql "SELECT table_name FROM information_schema.tables WHERE table_schema='$database' AND table_type='BASE TABLE' AND table_collation NOT LIKE 'utf8mb4%';")
+$nonUtf8Tables = @(Invoke-MySql -Client $context.Client -ServerHost $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql "SELECT table_name FROM information_schema.tables WHERE table_schema='$database' AND table_type='BASE TABLE' AND table_collation NOT LIKE 'utf8mb4%';")
 foreach ($table in $nonUtf8Tables) {
     if ($table -notmatch '^[A-Za-z0-9_]+$') {
         throw 'Unexpected table identifier returned from MySQL metadata.'
     }
-    Invoke-MySql -Client $context.Client -Host $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql ('ALTER TABLE `{0}` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;' -f $table) | Out-Null
+    Invoke-MySql -Client $context.Client -ServerHost $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql ('ALTER TABLE `{0}`.`{1}` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;' -f $database, $table) | Out-Null
 }
 
-$dbUrl = "jdbc:mysql://$($context.Host):$($context.Port)/$database?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false"
+$dbUrl = "jdbc:mysql://$($context.Host):$($context.Port)/${database}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false"
 $env:DB_URL = $dbUrl
 $env:DB_USERNAME = $context.ApplicationUsername
 $env:DB_PASSWORD = $context.ApplicationPassword

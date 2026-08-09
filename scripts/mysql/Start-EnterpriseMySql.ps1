@@ -7,11 +7,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$runtimeRoot = Join-Path $repoRoot '.runtime\mysql-enterprise'
+$runtimeRoot = Join-Path $env:LOCALAPPDATA 'MallEnterprise\mysql-enterprise'
 $dataDirectory = Join-Path $runtimeRoot 'data'
 $credentialsFile = Join-Path $runtimeRoot 'credentials.psd1'
 $contractFile = Join-Path $runtimeRoot 'enterprise-env.ps1'
 $configFile = Join-Path $runtimeRoot 'my.ini'
+$securityMarker = Join-Path $runtimeRoot 'root-password-configured'
 $port = 3307
 $database = 'mall_enterprise'
 $applicationUsername = 'mall_app'
@@ -26,43 +27,49 @@ function Invoke-BoundedProcess {
         [string]$StandardInputPath
     )
 
-    $stdoutPath = Join-Path ([System.IO.Path]::GetTempPath()) ("enterprise-mysql-$([guid]::NewGuid().ToString('N')).out")
-    $stderrPath = Join-Path ([System.IO.Path]::GetTempPath()) ("enterprise-mysql-$([guid]::NewGuid().ToString('N')).err")
+    $inputStream = $null
     try {
-        $startParameters = @{
-            FilePath = $FilePath
-            ArgumentList = $Arguments
-            RedirectStandardOutput = $stdoutPath
-            RedirectStandardError = $stderrPath
-            WindowStyle = 'Hidden'
-            PassThru = $true
+        $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $startInfo.FileName = $FilePath
+        $startInfo.Arguments = $Arguments -join ' '
+        $startInfo.UseShellExecute = $false
+        $startInfo.CreateNoWindow = $true
+        $startInfo.RedirectStandardOutput = $true
+        $startInfo.RedirectStandardError = $true
+        $startInfo.RedirectStandardInput = -not [string]::IsNullOrWhiteSpace($StandardInputPath)
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo = $startInfo
+        if (-not $process.Start()) {
+            throw "$Description could not be started."
         }
-        if (-not [string]::IsNullOrWhiteSpace($StandardInputPath)) {
-            $startParameters.RedirectStandardInput = $StandardInputPath
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        if ($startInfo.RedirectStandardInput) {
+            $inputStream = [System.IO.File]::OpenRead($StandardInputPath)
+            $inputStream.CopyTo($process.StandardInput.BaseStream)
+            $process.StandardInput.Close()
         }
-
-        $process = Start-Process @startParameters
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
             $process.WaitForExit()
             throw "$Description timed out after $TimeoutSeconds seconds."
         }
         $process.WaitForExit()
-
-        $stdout = if (Test-Path -LiteralPath $stdoutPath) { Get-Content -Raw -LiteralPath $stdoutPath } else { '' }
-        $stderr = if (Test-Path -LiteralPath $stderrPath) { Get-Content -Raw -LiteralPath $stderrPath } else { '' }
-        $stdout = [string]$stdout
-        $stderr = [string]$stderr
-        if ($process.ExitCode -ne 0) {
+        $stdout = [string]$stdoutTask.GetAwaiter().GetResult()
+        $stderr = [string]$stderrTask.GetAwaiter().GetResult()
+        $exitCode = $process.ExitCode
+        if ($exitCode -ne 0) {
             $detail = ("$stderr").Trim()
             if ([string]::IsNullOrWhiteSpace($detail)) {
-                throw "$Description failed with exit code $($process.ExitCode)."
+                throw "$Description failed with exit code $exitCode."
             }
             throw "$Description failed: $detail"
         }
         return ("$stdout").TrimEnd()
     } finally {
-        Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+        if ($null -ne $inputStream) {
+            $inputStream.Dispose()
+        }
     }
 }
 
@@ -145,20 +152,20 @@ function Write-MySqlConfig {
     param([string]$BinDirectory)
 
     $logDirectory = Join-Path $runtimeRoot 'logs'
+    $baseDirectory = Split-Path -Parent $BinDirectory
     New-Item -ItemType Directory -Force -Path $runtimeRoot, $logDirectory | Out-Null
     $content = @"
 [client]
 default-character-set=utf8mb4
 
 [mysqld]
-basedir="$(ConvertTo-MySqlPath $BinDirectory)"
+basedir="$(ConvertTo-MySqlPath $baseDirectory)"
 datadir="$(ConvertTo-MySqlPath $dataDirectory)"
 port=$port
 bind-address=127.0.0.1
 mysqlx=0
 character-set-server=utf8mb4
 collation-server=utf8mb4_0900_ai_ci
-skip-name-resolve
 pid-file="$(ConvertTo-MySqlPath (Join-Path $runtimeRoot 'mysql.pid'))"
 log-error="$(ConvertTo-MySqlPath (Join-Path $logDirectory 'mysql.err'))"
 "@
@@ -272,9 +279,14 @@ try {
     if ($null -ne $startedProcess) {
         Wait-ForMySql -Process $startedProcess
     }
-    if (-not $wasInitialized) {
+    if (-not (Test-Path -LiteralPath $securityMarker)) {
         $escapedRootPassword = $credentials.RootPassword.Replace("'", "''")
-        Invoke-MySql -Client $binaries.Client -Username 'root' -Password $null -Sql "ALTER USER 'root'@'localhost' IDENTIFIED BY '$escapedRootPassword';" | Out-Null
+        try {
+            Invoke-MySql -Client $binaries.Client -Username 'root' -Password $null -Sql "ALTER USER 'root'@'localhost' IDENTIFIED BY '$escapedRootPassword';" | Out-Null
+        } catch {
+            Invoke-MySql -Client $binaries.Client -Username $credentials.RootUsername -Password $credentials.RootPassword -Sql 'SELECT 1;' | Out-Null
+        }
+        Write-Utf8File -Path $securityMarker -Content 'configured'
     }
     Invoke-MySql -Client $binaries.Client -Username $credentials.RootUsername -Password $credentials.RootPassword -Sql 'SELECT 1;' | Out-Null
 } catch {
@@ -284,7 +296,7 @@ try {
     throw
 }
 
-$dbUrl = "jdbc:mysql://127.0.0.1:$port/$database?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false"
+$dbUrl = "jdbc:mysql://127.0.0.1:$port/${database}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false"
 $contract = @"
 `$env:DB_URL = '$dbUrl'
 `$env:DB_USERNAME = '$($credentials.ApplicationUsername)'

@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $initializeScript = Join-Path $PSScriptRoot 'Initialize-EnterpriseMall.ps1'
 $startScript = Join-Path $PSScriptRoot 'Start-EnterpriseMySql.ps1'
-$credentialsFile = Join-Path $repoRoot '.runtime\mysql-enterprise\credentials.psd1'
+$credentialsFile = Join-Path $env:LOCALAPPDATA 'MallEnterprise\mysql-enterprise\credentials.psd1'
 
 function Invoke-MySqlScalar {
     param(
