@@ -175,9 +175,17 @@ export const conversationDetailSchema = conversationSummarySchema.extend({
 export const actionConfirmationSchema = z.object({
   actionId: positiveIdSchema,
   cartItemId: positiveIdSchema.nullable().optional(),
-  quantity: nonNegativeInteger.positive(),
+  quantity: nonNegativeInteger,
   replayed: z.boolean(),
-}).strict()
+}).strict().superRefine((value, context) => {
+  if (!value.replayed && value.quantity === 0) {
+    context.addIssue({
+      code: 'custom',
+      path: ['quantity'],
+      message: 'non-replayed confirmations must contain a positive quantity',
+    })
+  }
+})
 
 export const agentErrorEnvelopeSchema = z.object({
   code: safeText(80), message: z.string().max(500), traceId: z.string().min(1).max(128),

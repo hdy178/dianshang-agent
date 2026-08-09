@@ -63,10 +63,12 @@ export async function consumeAgentStream(
   const limit = options.maxBufferBytes ?? DEFAULT_MAX_SSE_BUFFER_BYTES
   if (!Number.isSafeInteger(limit) || limit < 256) throw new AgentProtocolError('INVALID_BUFFER_LIMIT')
   const reader = stream.getReader()
-  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   const encoder = new TextEncoder()
   let pending = ''
   let frame = newFrame()
+  let firstLine = true
+  let originalFailure: unknown
 
   const enforceLimit = () => {
     if (frame.bytes + encoder.encode(pending).byteLength > limit) {
@@ -92,7 +94,11 @@ export async function consumeAgentStream(
     frame = newFrame()
   }
   const consumeLine = (rawLine: string) => {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    let line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (firstLine) {
+      firstLine = false
+      if (line.startsWith('\uFEFF')) line = line.slice(1)
+    }
     frame.bytes += encoder.encode(rawLine).byteLength + 1
     if (frame.bytes > limit) throw new AgentProtocolError('SSE_BUFFER_LIMIT')
     if (line === '') { dispatch(); return }
@@ -125,8 +131,16 @@ export async function consumeAgentStream(
     catch { throw new AgentProtocolError('INVALID_UTF8') }
     if (pending.length > 0) { consumeLine(pending); pending = '' }
     if (frame.hasFields) dispatch()
+  } catch (error) {
+    originalFailure = error
+    try { await reader.cancel('agent-stream-failed') }
+    catch { /* Cancellation is cleanup; preserve the parser/callback/read failure. */ }
+    throw error
   } finally {
-    reader.releaseLock()
+    try { reader.releaseLock() }
+    catch (releaseFailure) {
+      if (originalFailure === undefined) throw releaseFailure
+    }
   }
 }
 
@@ -247,8 +261,8 @@ export function createAgentClient(options: { fetch?: Fetch } = {}): AgentClient 
           body: JSON.stringify(input.data), ...(signal ? { signal } : {}),
         })
         if (!response.ok) throw await httpError(response)
-        const contentType = response.headers.get('Content-Type')?.toLowerCase() ?? ''
-        if (!contentType.startsWith('text/event-stream')) throw new AgentProtocolError('INVALID_CONTENT_TYPE')
+        const mediaType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
+        if (mediaType !== 'text/event-stream') throw new AgentProtocolError('INVALID_CONTENT_TYPE')
         if (!response.body) throw new AgentProtocolError('MISSING_RESPONSE_BODY')
         await consumeAgentStream(response.body, onEvent)
       } catch (error) { normalizeFailure(error) }

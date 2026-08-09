@@ -34,7 +34,6 @@ interface ConversationState {
 
 const clients = new WeakMap<object, Pick<AgentClient, 'streamMessage'>>()
 const defaultClient = createAgentClient()
-const terminalTypes = new Set<AgentSseEvent['type']>(['message.completed', 'message.failed'])
 
 const internalUseConversationStore = defineStore('agent-conversation', {
   state: (): ConversationState => ({
@@ -63,7 +62,7 @@ const internalUseConversationStore = defineStore('agent-conversation', {
     },
     reduce(event: AgentSseEvent) {
       if (event.sequence <= this.lastSequence) return
-      if (this.terminal && terminalTypes.has(event.type)) return
+      if (this.terminal) return
       if (this.lastSequence >= 0 && event.sequence > this.lastSequence + 1) {
         this.errorCode = 'SSE_SEQUENCE_GAP'
         this.interrupted = true
