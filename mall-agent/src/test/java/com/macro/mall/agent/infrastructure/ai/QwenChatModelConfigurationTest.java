@@ -24,7 +24,7 @@ class QwenChatModelConfigurationTest {
 
     @Test
     void missingDashscopeKeyFailsFastWithoutDisclosingAnyValue() {
-        runner.run(context -> {
+        runner.withPropertyValues("DASHSCOPE_API_KEY=").run(context -> {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure()).hasRootCauseMessage(
                     "DASHSCOPE_API_KEY is required");

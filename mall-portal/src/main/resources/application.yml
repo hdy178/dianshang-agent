@@ -31,6 +31,7 @@ secure:
       - /*/*.js
       - /*/*.css
       - /*/*.png
+      - /ws/customer-service
       - /favicon.ico
       - /actuator/**
       - /druid/**
