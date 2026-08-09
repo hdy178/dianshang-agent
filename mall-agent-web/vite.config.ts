@@ -1,6 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, loadEnv } from 'vite'
+import { configDefaults } from 'vitest/config'
 
 export default defineConfig(({ mode }) => {
   const environment = loadEnv(mode, process.cwd(), 'VITE_')
@@ -15,6 +16,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'jsdom',
       restoreMocks: true,
+      exclude: [...configDefaults.exclude, 'e2e/**'],
       coverage: {
         include: ['src/api/**/*.ts', 'src/stores/**/*.ts', 'src/config/**/*.ts', 'src/components/**/*.vue', 'src/layouts/**/*.vue'],
         exclude: ['src/**/*.spec.ts'],
