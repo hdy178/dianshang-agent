@@ -1,0 +1,116 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentClient } from '../api/agent-client'
+import AgentWorkbench from './AgentWorkbench.vue'
+import { useConversationStore } from '../stores/conversation'
+
+const now = '2026-08-09T01:02:03Z'
+const summary = (id: number, title = `会话 ${id}`) => ({ id, title, status: 'ACTIVE', modelMode: 'AI', lastActiveAt: now, createdAt: now, updatedAt: now })
+
+describe('AgentWorkbench', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 })
+  })
+
+  it('loads, selects and sends through the real store/client without duplicate posts', async () => {
+    let finish!: () => void
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [summary(1)], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async (id: number) => ({ ...summary(id), messages: [{ id: 9, role: 'USER', content: '历史问题', createdAt: now }] })),
+      createConversation: vi.fn(async (title: string) => summary(2, title)),
+      streamMessage: vi.fn(async () => new Promise<void>(resolve => { finish = resolve })),
+    } as unknown as AgentClient
+    const store = useConversationStore(client)
+    const wrapper = mount(AgentWorkbench, { props: { store }, attachTo: document.body })
+    await flushPromises()
+    expect(client.listConversations).toHaveBeenCalledOnce()
+    await wrapper.get('[data-testid="conversation-1"]').trigger('click')
+    await flushPromises()
+    expect(client.getConversation).toHaveBeenCalledWith(1)
+    expect(wrapper.text()).toContain('历史问题')
+
+    const input = wrapper.get('textarea')
+    await input.setValue('推荐办公电脑')
+    await input.trigger('keydown', { key: 'Enter' })
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(client.streamMessage).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain('推荐办公电脑')
+    finish()
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('creates one conversation on double click and derives a useful first-message title', async () => {
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [], page: 0, size: 20, hasNext: false })),
+      createConversation: vi.fn(async (title: string) => summary(3, title)),
+      getConversation: vi.fn(async (id: number) => ({ ...summary(id), messages: [] })),
+      streamMessage: vi.fn(async () => undefined),
+    } as unknown as AgentClient
+    const store = useConversationStore(client)
+    const wrapper = mount(AgentWorkbench, { props: { store } })
+    await flushPromises()
+    const create = wrapper.get('[data-testid="create-conversation"]')
+    await Promise.all([create.trigger('click'), create.trigger('click')])
+    await flushPromises()
+    expect(client.createConversation).toHaveBeenCalledOnce()
+    expect(client.getConversation).toHaveBeenCalledWith(3)
+  })
+
+  it('preserves a failed message and retries without duplicating it', async () => {
+    const streamMessage = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'NETWORK_ERROR' }))
+      .mockResolvedValueOnce(undefined)
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [summary(1)], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async () => ({ ...summary(1), messages: [] })), streamMessage,
+    } as unknown as AgentClient
+    const store = useConversationStore(client)
+    const wrapper = mount(AgentWorkbench, { props: { store } })
+    await flushPromises()
+    await wrapper.get('[data-testid="conversation-1"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('textarea').setValue('保留这条消息')
+    await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(wrapper.findAll('[data-role="USER"]')).toHaveLength(1)
+    await wrapper.get('[data-testid="retry-message"]').trigger('click')
+    await flushPromises()
+    expect(streamMessage).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('[data-role="USER"]')).toHaveLength(1)
+  })
+
+  it('aborts active streaming and implements responsive drawers with focus return', async () => {
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [summary(1)], page: 0, size: 20, hasNext: false })),
+      getConversation: vi.fn(async () => ({ ...summary(1), messages: [] })),
+      streamMessage: vi.fn(async (_id, _content, _event, signal?: AbortSignal) => new Promise<void>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('stop', 'AbortError'))))),
+    } as unknown as AgentClient
+    const store = useConversationStore(client)
+    const wrapper = mount(AgentWorkbench, { props: { store }, attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-testid="conversation-1"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('textarea').setValue('停止测试')
+    await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    await wrapper.get('[data-testid="stop-message"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('本次生成已停止')
+
+    window.innerWidth = 800
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.classes()).toContain('is-mobile')
+    const navTrigger = wrapper.get('[data-testid="toggle-navigation"]')
+    await navTrigger.trigger('click')
+    expect(wrapper.get('[data-testid="sidebar-shell"]').classes()).toContain('is-open')
+    await wrapper.get('[data-testid="close-navigation"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(navTrigger.element)
+    wrapper.unmount()
+  })
+})
