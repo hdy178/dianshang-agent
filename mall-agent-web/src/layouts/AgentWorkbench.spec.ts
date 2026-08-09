@@ -205,4 +205,26 @@ describe('AgentWorkbench', () => {
     expect(workbenchCss).toMatch(/@media \(max-width:\s*899px\)[\s\S]*?\.agent-workbench\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/)
     expect(tokensCss).toMatch(/body\s*\{[^}]*min-width:\s*320px/s)
   })
+
+  it('renders live artifacts once and replaces the placeholder with the auditable trace panel', async () => {
+    const client = { listConversations: vi.fn(async () => ({ items: [], page: 0, size: 20, hasNext: false })) } as unknown as AgentClient
+    const store = useConversationStore(client)
+    store.products = [{ productId: 1, name: '企业级开发本', price: 0, inStock: true }]
+    store.comparison = {
+      schemaVersion: 'v1', products: [{ productId: 1, name: '企业级开发本', price: 0, inStock: true }],
+      dimensions: ['重量'], rows: [{ dimension: '重量', values: [{ productId: 1, value: '1.5kg' }] }],
+      missingProductIds: [], observedAt: now, summary: '真实后端对比',
+    }
+    store.toolRuns = {
+      2: { toolCallId: 2, toolName: 'searchProducts', status: 'COMPLETED', durationMs: 12, resultCount: 1, errorCode: null, occurredAt: now, completedAt: now },
+    }
+    const wrapper = mount(AgentWorkbench, { props: { store } })
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="product-card"]')).toHaveLength(1)
+    expect(wrapper.findAll('.product-comparison')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="tool-run"]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('这里展示服务端操作审计，不展示模型思维链')
+    expect(wrapper.find('.insight-empty').exists()).toBe(false)
+  })
 })

@@ -54,7 +54,7 @@ describe('conversation store reducer', () => {
     store.reduce(event({ type: 'artifact.comparison', sequence: 4, artifactType: 'comparison', artifactId: 'comparison-1', comparison: { schemaVersion: 'v1', products: [{ productId: 1, name: '鞋', price: 99, inStock: true }], dimensions: ['重量'], rows: [{ dimension: '重量', values: [{ productId: 1, value: '1kg' }] }], missingProductIds: [], observedAt: base.occurredAt, summary: '较轻' } }))
     store.reduce(event({ type: 'action.required', sequence: 5, action: { pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: base.occurredAt, displayName: '鞋' } }))
     store.reduce(event({ type: 'message.completed', sequence: 6, status: 'COMPLETED', latencyMs: 50, usage: { inputCount: 2, outputCount: 3, totalCount: 5, cachedCount: 0 } }))
-    expect(store.toolRuns[21]).toMatchObject({ status: 'COMPLETED', resultCount: 2 })
+    expect(store.toolRuns[21]).toMatchObject({ status: 'COMPLETED', resultCount: 2, occurredAt: base.occurredAt, completedAt: base.occurredAt })
     expect(store.comparison?.rows[0]?.values[0]).toEqual({ productId: 1, value: '1kg' })
     expect(store.pendingAction?.pendingActionId).toBe(5)
     expect(store.usage?.totalCount).toBe(5)
@@ -228,6 +228,51 @@ describe('conversation workbench orchestration', () => {
     const failed = useConversationStore({ getConversation: vi.fn(async () => { throw new Error('missing') }) } as never)
     await failed.selectConversation(9)
     expect(failed.detailStatus).toBe('error')
+  })
+
+  it('hydrates only the latest validated historical artifacts and pending action', async () => {
+    const olderProducts = [{ productId: 1, name: '旧商品' }]
+    const latestProducts = [{ productId: 2, name: '最新商品', price: 0, inStock: true }]
+    const comparison = {
+      schemaVersion: 'v1' as const,
+      products: [{ productId: 2, name: '最新商品', price: 0, inStock: true }],
+      dimensions: ['价格'], rows: [{ dimension: '价格', values: [{ productId: 2, value: 0 }] }],
+      missingProductIds: [], observedAt: now, summary: '有效对比',
+    }
+    const action = { pendingActionId: 8, productId: 2, skuId: 22, quantity: 1, actionType: 'ADD_TO_CART' as const, status: 'PENDING' as const, expiresAt: now }
+    const getConversation = vi.fn(async () => ({
+      ...summary(5), messages: [
+        { id: 1, role: 'SYSTEM', content: '绝不能展示', structuredContent: null, createdAt: now },
+        { id: 2, role: 'ASSISTANT', content: '旧回答', structuredContent: { schemaVersion: 'v1', artifacts: [{ artifactType: 'product-cards', products: olderProducts }], actions: [] }, createdAt: now },
+        { id: 3, role: 'TOOL', content: '{"secret":"绝不能展示"}', structuredContent: null, createdAt: now },
+        { id: 4, role: 'ASSISTANT', content: '最新回答', structuredContent: { schemaVersion: 'v1', artifacts: [{ artifactType: 'product-cards', products: latestProducts }, { artifactType: 'comparison', comparison }], actions: [action] }, createdAt: now },
+      ],
+    }))
+    const store = useConversationStore({ getConversation } as never)
+
+    await store.selectConversation(5)
+
+    expect(store.messages.map(message => message.content)).toEqual(['旧回答', '最新回答'])
+    expect(store.products).toEqual(latestProducts)
+    expect(store.comparison).toEqual(comparison)
+    expect(store.pendingAction).toEqual(action)
+    expect(JSON.stringify(store.$state)).not.toContain('secret')
+    expect(store.toolRuns).toEqual({})
+  })
+
+  it('clears hydrated artifacts, actions, trace and usage when a new turn begins', async () => {
+    const streamMessage = vi.fn(async () => undefined)
+    const store = useConversationStore({ streamMessage } as never)
+    store.activeConversationId = 7
+    store.products = [{ productId: 1, name: '历史商品' }]
+    store.comparison = { schemaVersion: 'v1', products: [], dimensions: [], rows: [], missingProductIds: [], observedAt: now, summary: '历史对比' }
+    store.pendingAction = { pendingActionId: 5, productId: 1, skuId: 2, quantity: 1, actionType: 'ADD_TO_CART', status: 'PENDING', expiresAt: now }
+    store.toolRuns = { 1: { toolCallId: 1, toolName: 'searchProducts', status: 'COMPLETED', durationMs: 1, resultCount: 1, errorCode: null, occurredAt: now, completedAt: now } }
+    store.usage = { inputCount: 1, outputCount: 1, totalCount: 2, cachedCount: null }
+
+    await store.sendActive('开始新一轮')
+
+    expect(store).toMatchObject({ products: [], comparison: null, pendingAction: null, toolRuns: {}, usage: null })
   })
 
   it('rejects invalid or conflicting sends and retries only a recorded failure', async () => {
