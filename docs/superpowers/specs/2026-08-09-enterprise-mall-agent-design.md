@@ -131,6 +131,25 @@ statements. They cannot modify platform-calculated totals, another shop's data o
 records. Local settlement is a non-monetary sandbox ledger; a production payment provider implements
 the same adapter contract.
 
+### Per-Shop Human Customer Service
+
+Every approved shop owns an independent customer-service team. Shop owners create service accounts,
+assign roles and shifts, set concurrent-session limits and view only that shop's conversations. A
+question opened from a product is routed by product ownership; a question opened from an order is
+routed by child-order ownership. A cross-shop checkout therefore creates separate service contexts.
+
+The embedded Agent handles common questions first and can create a handoff containing only a
+protocol-safe summary. Once a human accepts, automatic replies stop. Offline shops retain queued
+tickets and can configure business hours. Unanswered sessions, complaints, payment disputes and
+merchant unavailability escalate to platform customer service for arbitration. Platform staff have
+audited global access; merchant staff cannot query another shop's members, orders or messages.
+
+Human chat uses WebSocket delivery with REST history/recovery. MySQL persists service accounts,
+shifts, conversations, participants, messages, assignments, transfers, tickets, attachments and
+audit events. Redis is optional for distributed presence and fan-out; local enterprise mode has a
+single-node presence implementation. Member phone, address and payment data remain masked unless a
+specific authorized workflow requires a field.
+
 ## Agent Design
 
 The model endpoint remains OpenAI-compatible and is configured through environment variables. The
@@ -190,6 +209,8 @@ and automated evidence. Verification includes:
 - API smoke tests that exercise the full member-to-order lifecycle.
 - Merchant smoke tests covering application, approval, shop creation, publish, stock, sale, shipment,
   return handling and sandbox settlement.
+- Customer-service tests covering product/order routing, per-shop queues, AI-to-human handoff,
+  acceptance, messaging, transfer, closure, offline escalation and platform arbitration.
 - Authorization tests proving merchant A cannot read or mutate merchant B's resources.
 - Agent real-model probes for empty budget, successful recommendations, images and write confirmation.
 - Frontend unit/type/build tests.
