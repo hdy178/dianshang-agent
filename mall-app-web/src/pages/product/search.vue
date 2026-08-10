@@ -237,4 +237,80 @@ const handleDeleteHistory = (item: string) => {
   font-size: 28rpx;
   color: #ccc;
 }
+
+@media screen and (min-width: 768px) {
+  .container {
+    width: min(1200px, calc(100% - 48px));
+    min-height: calc(100vh - 146px);
+    margin: 22px auto 70px;
+    padding: 24px 0 70px;
+    background: #f5f5f5;
+  }
+
+  .search-bar {
+    height: 64px;
+    padding: 0 20px;
+    border: 1px solid #e5e5e5;
+    background: #fff;
+  }
+
+  .search-input-wrap {
+    height: 42px;
+    padding: 0 16px;
+    border: 2px solid #e1251b;
+    border-radius: 2px;
+    background: #fff;
+  }
+
+  .search-input {
+    height: 42px;
+    font-size: 15px;
+  }
+
+  .search-action-btn {
+    margin-left: 18px;
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .history-section,
+  .empty-section {
+    margin-top: 14px;
+    padding: 24px 28px;
+    border: 1px solid #e5e5e5;
+    background: #fff;
+  }
+
+  .section-title {
+    font-size: 15px;
+  }
+
+  .history-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .history-item {
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: 2px;
+    background: #f8f8f8;
+  }
+
+  .history-text {
+    max-width: none;
+  }
+
+  .empty-section {
+    min-height: 360px;
+    display: grid;
+    place-items: center;
+  }
+
+  .empty-text {
+    font-size: 16px;
+    color: #999;
+  }
+}
 </style>

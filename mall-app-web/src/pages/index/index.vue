@@ -35,7 +35,7 @@
         <view class="cart-link" @click="handleCart">
           <text class="action-icon">▢</text>
           <text>购物车</text>
-          <text class="cart-count">0</text>
+          <text class="cart-count">{{ cartCount }}</text>
         </view>
       </view>
     </view>
@@ -63,7 +63,7 @@
       <view class="hero-carousel">
         <swiper circular autoplay :interval="4200" class="hero-swiper" @change="handleSwiperChange">
           <swiper-item v-for="(banner, index) in advertiseList" :key="banner.id || index" @click="handleNavToAdvertisePage(banner)">
-            <image :src="banner.pic" mode="aspectFill" />
+            <image :src="banner.pic" mode="aspectFill" @error="handleBannerImageError(index)" />
           </swiper-item>
         </swiper>
         <view class="hero-dots"><text v-for="(_, index) in advertiseList" :key="index" :class="{ active: swiperCurrent === index }"></text></view>
@@ -93,12 +93,12 @@
 
     <view class="mall-container section-block">
       <view class="section-heading"><view><text class="section-title">限时特惠</text><text class="section-note">精选爆款，限量抢购</text></view><text class="section-more" @click="handleProductList('')">查看全部 ›</text></view>
-      <view class="product-grid deal-grid"><view v-for="item in dealProducts" :key="item.id" class="product-card" @click="handleNavToDetailPage(item)"><image :src="item.pic" mode="aspectFit" /><text class="product-name">{{ item.name }}</text><text class="product-subtitle">{{ item.subTitle }}</text><view class="price-row"><text class="price">¥{{ item.price }}</text><text class="sold">已售 {{ item.sale || 0 }}</text></view></view></view>
+      <view class="product-grid deal-grid"><view v-for="item in dealProducts" :key="item.id" class="product-card" @click="handleNavToDetailPage(item)"><image :src="item.pic" mode="aspectFit" @error="handleProductImageError(item)" /><text class="product-name">{{ item.name }}</text><text class="product-subtitle">{{ item.subTitle }}</text><view class="price-row"><text class="price">¥{{ item.price }}</text><text class="sold">已售 {{ item.sale || 0 }}</text></view></view></view>
     </view>
 
     <view class="mall-container section-block">
       <view class="section-heading"><view><text class="section-title">精选好物</text><text class="section-note">为你挑选高品质生活好物</text></view><text class="section-more" @click="handleProductList('')">更多商品 ›</text></view>
-      <view class="product-grid"><view v-for="item in recommendProductList" :key="item.id" class="product-card" @click="handleNavToDetailPage(item)"><image :src="item.pic" mode="aspectFit" /><text class="product-name">{{ item.name }}</text><text class="product-subtitle">{{ item.subTitle }}</text><view class="price-row"><text class="price">¥{{ item.price }}</text><text class="sold">已售 {{ item.sale || 0 }}</text></view></view></view>
+      <view class="product-grid"><view v-for="item in recommendProductList" :key="item.id" class="product-card" @click="handleNavToDetailPage(item)"><image :src="item.pic" mode="aspectFit" @error="handleProductImageError(item)" /><text class="product-name">{{ item.name }}</text><text class="product-subtitle">{{ item.subTitle }}</text><view class="price-row"><text class="price">¥{{ item.price }}</text><text class="sold">已售 {{ item.sale || 0 }}</text></view></view></view>
     </view>
 
     <view class="mall-footer"><view class="mall-container"><text>Mall 商城</text><text>品质生活，从一次放心选择开始</text></view></view>
@@ -106,29 +106,103 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app'
-import { getHomeContentAPI } from '@/apis/home'
+import { getHomeContentAPI, getRecommendProductListAPI } from '@/apis/home'
+import { getCartListAPI } from '@/apis/cart'
 import type { SmsHomeAdvertise } from '@/types/home'
 import type { PmsProduct } from '@/types/product'
+import { isLocalCatalogEnabled, localCatalogImage } from '@/utils/catalog'
+import { CART_COUNT_EVENT, getCartQuantity } from '@/utils/cart-count'
+import { PRODUCT_IMAGE_FALLBACK, pickBannerFallback } from '@/utils/image-fallback'
 
 const swiperCurrent = ref(0)
 const advertiseList = ref<SmsHomeAdvertise[]>([])
 const recommendProductList = ref<PmsProduct[]>([])
+const cartCount = ref(0)
 const localCatalogRows: Array<[number, string, number, number, string, string]> = [
-  [1001, 'ThinkBook 14+ 2026', 6899, 12, '32G + 1T，轻薄高效商务本', 'cate1.jpg'], [1002, 'MateBook 14 Pro', 7199, 8, '高性能移动办公体验', 'cate2.jpg'], [1003, 'ROG 幻14 Air', 7499, 5, '轻量机身，释放强劲性能', 'cate3.jpg'], [1004, 'ThinkPad X1 Carbon', 9999, 3, '可靠耐用的旗舰商务本', 'cate4.jpg'], [2001, 'Mall Phone Pro', 4299, 20, '16G + 512G，影像旗舰', 'cate5.jpg'], [2002, 'Mall Phone Air', 2999, 0, '轻薄设计，全天续航', 'cate6.jpg'], [2003, 'Mall Phone Max', 5299, 9, '大屏性能，畅享娱乐', 'cate7.jpg'], [2004, 'Mall Phone Mini', 2499, 14, '小巧机身，出色手感', 'cate8.jpg'], [3001, 'Ergo Chair A', 1699, 18, '网布 · 黑色，久坐舒适', 'cate9.jpg'], [3002, 'Ergo Chair Pro', 2699, 7, '网布 · 灰色，人体工学支撑', 'cate10.jpg'], [3003, 'Ergo Chair Lite', 999, 0, '织物 · 黑色，简约耐用', 'cate11.jpg'], [3004, 'Ergo Chair Executive', 3999, 4, '真皮 · 棕色，商务质感', 'cate12.jpg'],
+  [910000, '光域 Horizon Pro 14 英寸轻薄本', 6999, 120, '2.8K 高刷屏，32GB 内存，1TB 固态硬盘', localCatalogImage(910000)],
+  [910001, '光域 Horizon Air 13 便携本', 4999, 160, '长续航轻量机身，16GB + 1TB', localCatalogImage(910001)],
+  [910002, '光域 Horizon Studio 16 创作本', 8999, 80, '专业色域屏，独立显卡', localCatalogImage(910002)],
+  [910003, '光域 Horizon Mini 迷你主机', 3599, 200, '小体积桌面主机，双屏输出', localCatalogImage(910003)],
+  [910004, '光域 Horizon Tower 游戏台式机', 7999, 70, '高性能显卡，侧透散热机箱', localCatalogImage(910004)],
+  [910005, '光域 Horizon Office 商用台式机', 4299, 180, '三年上门服务，预装正版系统', localCatalogImage(910005)],
+  [910006, '光域 Horizon Flex 二合一电脑', 6299, 90, '触控翻转屏，手写笔套装', localCatalogImage(910006)],
+  [910007, '光域 Horizon EDU 学习本', 3299, 220, '护眼屏与家长管理功能', localCatalogImage(910007)],
+  [910008, '光域 View 27 4K 显示器', 1999, 260, '4K IPS，USB-C 一线连接', localCatalogImage(910008)],
+  [910009, '光域 View 24 商务显示器', 899, 340, '低蓝光，升降旋转支架', localCatalogImage(910009)],
+  [910010, '光域 Print M200 双面打印机', 1299, 150, '自动双面，支持网络打印', localCatalogImage(910010)],
+  [910011, '光域 Meet 4K 会议摄像头', 699, 300, '4K 画质，双麦克风降噪', localCatalogImage(910011)],
 ]
-const localCatalogProducts: PmsProduct[] = localCatalogRows.map(([id, name, price, stock, subTitle, image]) => ({ id, brandId: 0, brandName: 'Mall 本地精选', productCategoryId: 0, productCategoryName: '精选商品', name, pic: `/static/temp/${image}`, albumPics: `/static/temp/${image}`, publishStatus: 1, newStatus: 1, recommandStatus: 1, verifyStatus: 1, sort: 0, price, originalPrice: price, sale: 0, stock, promotionPrice: 0, promotionType: 0, promotionStartTime: '', promotionEndTime: '', subTitle, description: `${subTitle}，本地目录商品`, detailTitle: name, detailMobileHtml: '', productSn: `LOCAL-${id}`, serviceIds: '', createTime: '', updateTime: '' }))
+const localCatalogProducts: PmsProduct[] = localCatalogRows.map(([id, name, price, stock, subTitle, image]) => ({ id, brandId: 900001, brandName: '光域', productCategoryId: id <= 910007 ? 900001 : 900002, productCategoryName: id <= 910007 ? '电脑整机' : '办公设备', name, pic: `/static/temp/${image}`, albumPics: `/static/temp/${image}`, publishStatus: 1, newStatus: 1, recommandStatus: 1, verifyStatus: 1, sort: 0, price, originalPrice: price, sale: 0, stock, promotionPrice: price, promotionType: 0, promotionStartTime: '', promotionEndTime: '', subTitle, description: `${subTitle}，企业目录商品`, detailTitle: name, detailMobileHtml: '', productSn: `ENT-${id}`, serviceIds: '1,2,3', createTime: '', updateTime: '' }))
 const categories = [{ title: '手机 / 数码', keyword: '手机', items: '手机　摄影　耳机' }, { title: '电脑 / 办公', keyword: '电脑', items: '笔记本　平板　显示器' }, { title: '家用电器', keyword: '', items: '厨房电器　生活电器' }, { title: '家具 / 家居', keyword: '办公椅', items: '办公椅　桌柜　家纺' }, { title: '食品 / 生鲜', keyword: '', items: '休闲食品　粮油　饮品' }, { title: '服饰 / 鞋包', keyword: '', items: '男装　女装　运动' }]
 const dealProducts = computed(() => recommendProductList.value.slice(0, 6))
 
 const setLocalData = () => { advertiseList.value = [1, 2, 3].map((id) => ({ id, name: 'Mall 精选商品', pic: `/static/temp/banner${id}.jpg`, startTime: '', endTime: '', status: 1, clickCount: 0, orderCount: 0, url: '', note: '', sort: id, createTime: '' })); recommendProductList.value = localCatalogProducts }
-const loadData = async () => { if (import.meta.env.VITE_LOCAL_CATALOG === 'true') { setLocalData(); return } try { const res = await getHomeContentAPI(); advertiseList.value = res.data?.advertiseList || []; recommendProductList.value = [...(res.data?.newProductList || []), ...(res.data?.hotProductList || [])] } catch { setLocalData() } finally { uni.stopPullDownRefresh() } }
+const loadData = async () => {
+  if (isLocalCatalogEnabled()) {
+    try {
+      const [homeResponse, catalogResponse] = await Promise.all([
+        getHomeContentAPI(),
+        getRecommendProductListAPI({ pageNum: 1, pageSize: 12 }),
+      ])
+      advertiseList.value = homeResponse.data?.advertiseList || []
+      const products = [
+        ...(homeResponse.data?.newProductList || []),
+        ...(homeResponse.data?.hotProductList || []),
+        ...(catalogResponse.data || []),
+      ]
+      recommendProductList.value = [...new Map(products.map(product => [product.id, product])).values()].slice(0, 12)
+      return
+    } catch {
+      setLocalData()
+      return
+    }
+  }
+  try {
+    const [homeResponse, catalogResponse] = await Promise.all([
+      getHomeContentAPI(),
+      getRecommendProductListAPI({ pageNum: 1, pageSize: 12 }),
+    ])
+    advertiseList.value = homeResponse.data?.advertiseList || []
+    const products = [
+      ...(homeResponse.data?.newProductList || []),
+      ...(homeResponse.data?.hotProductList || []),
+      ...(catalogResponse.data || []),
+    ]
+    recommendProductList.value = [...new Map(products.map(product => [product.id, product])).values()].slice(0, 12)
+  } catch {
+    setLocalData()
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+}
 onLoad(loadData)
 onPullDownRefresh(loadData)
+const updateCartCount = (event: Event) => { cartCount.value = Math.max(0, Number((event as CustomEvent<number>).detail) || 0) }
+onMounted(async () => {
+  window.addEventListener(CART_COUNT_EVENT, updateCartCount)
+  if (!uni.getStorageSync('token')) return
+  try {
+    const response = await getCartListAPI()
+    cartCount.value = getCartQuantity(response.data)
+  } catch {
+    cartCount.value = 0
+  }
+})
+onBeforeUnmount(() => window.removeEventListener(CART_COUNT_EVENT, updateCartCount))
 const handleSwiperChange = (event: any) => { swiperCurrent.value = event.detail.current }
 const handleNavToDetailPage = (item: PmsProduct) => uni.navigateTo({ url: `/pages/product/product?id=${item.id}` })
 const handleNavToAdvertisePage = (_item: SmsHomeAdvertise) => undefined
+const handleBannerImageError = (index: number) => {
+  const banner = advertiseList.value[index]
+  if (!banner) return
+  banner.pic = pickBannerFallback(index)
+}
+const handleProductImageError = (item: PmsProduct) => {
+  item.pic = PRODUCT_IMAGE_FALLBACK
+  item.albumPics = PRODUCT_IMAGE_FALLBACK
+}
 const handleSearch = () => uni.navigateTo({ url: '/pages/product/search' })
 const handleAgent = () => {
   // #ifdef H5

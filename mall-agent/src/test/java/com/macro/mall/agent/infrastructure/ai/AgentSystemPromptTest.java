@@ -11,7 +11,8 @@ class AgentSystemPromptTest {
         assertThat(AgentSystemPrompt.TEXT)
                 .contains("page 0")
                 .contains("zero products")
-                .contains("do not repeat");
+                .contains("broaden the constraints")
+                .doesNotContain("repeat the same or an equivalent search");
     }
 
     @Test

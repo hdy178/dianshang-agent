@@ -22,7 +22,7 @@
           <image
             :src="
               item.icon ||
-              'http://macro-oss.oss-cn-shenzhen.aliyuncs.com/mall/images/20190519/default.png'
+              '/static/errorImage.jpg'
             "
           ></image>
           <text>{{ item.name }}</text>
@@ -36,6 +36,7 @@
 import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { getProductCateListAPI } from '@/apis/home'
+import { isLocalCatalogEnabled } from '@/utils/catalog'
 import type { PmsProductCategory } from '@/types/product'
 
 // ===== 页面数据 =====
@@ -72,7 +73,7 @@ const localSubCategories: Record<number, PmsProductCategory[]> = {
 // ===== 数据加载 =====
 // 加载分类数据
 const loadData = async () => {
-  if (import.meta.env.VITE_LOCAL_CATALOG === 'true') {
+  if (isLocalCatalogEnabled()) {
     topCateList.value = localTopCategories
     currentCateId.value = localTopCategories[0].id
     subCateList.value = localSubCategories[currentCateId.value]
@@ -103,7 +104,7 @@ onLoad(() => {
 // 一级分类点击
 const handleTabTap = async (item: PmsProductCategory) => {
   currentCateId.value = item.id
-  if (import.meta.env.VITE_LOCAL_CATALOG === 'true') {
+  if (isLocalCatalogEnabled()) {
     subCateList.value = localSubCategories[item.id] || []
     return
   }

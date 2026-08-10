@@ -36,7 +36,15 @@ spring:
 
 mall:
   sms:
-    expose-code: true
+    provider: ${MALL_SMS_PROVIDER:sandbox}
+    expose-code: ${MALL_SMS_EXPOSE_CODE:true}
+    cooldown-seconds: ${MALL_SMS_COOLDOWN_SECONDS:60}
+    aliyun:
+      access-key-id: ${ALIYUN_SMS_ACCESS_KEY_ID:}
+      access-key-secret: ${ALIYUN_SMS_ACCESS_KEY_SECRET:}
+      endpoint: ${ALIYUN_SMS_ENDPOINT:dysmsapi.aliyuncs.com}
+      sign-name: ${ALIYUN_SMS_SIGN_NAME:}
+      template-code: ${ALIYUN_SMS_TEMPLATE_CODE:}
   agent:
     turn-timeout: ${AGENT_TURN_TIMEOUT:90s}
     rate-limit:

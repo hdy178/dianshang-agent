@@ -3,13 +3,13 @@
     <!-- 顶部大图 -->
     <view class="top-image">
       <view class="image-wrapper">
-        <image :src="brand.bigPic" mode="aspectFill"></image>
+        <image :src="brand.bigPic" mode="aspectFill" @error="handleBrandBigPicError"></image>
       </view>
     </view>
     <!-- 品牌信息 -->
     <view class="info">
       <view class="image-wrapper">
-        <image :src="brand.logo" mode="aspectFit"></image>
+        <image :src="brand.logo" mode="aspectFit" @error="handleBrandLogoError"></image>
       </view>
       <view class="title">
         <text>{{ brand.name }}</text>
@@ -68,6 +68,7 @@ import {
 import type { PmsBrand } from '@/types/brand'
 import type { PmsProduct } from '@/types/product'
 import { useMemberStore } from '@/stores/member'
+import { BRAND_IMAGE_FALLBACK, PRODUCT_IMAGE_FALLBACK } from '@/utils/image-fallback'
 
 // ===== 页面数据 =====
 // 品牌信息
@@ -198,6 +199,12 @@ const handleNavToDetail = (item: PmsProduct) => {
   uni.navigateTo({
     url: `/pages/product/product?id=${item.id}`,
   })
+}
+const handleBrandBigPicError = () => {
+  brand.value.bigPic = PRODUCT_IMAGE_FALLBACK
+}
+const handleBrandLogoError = () => {
+  brand.value.logo = BRAND_IMAGE_FALLBACK
 }
 
 // ===== 生命周期 =====

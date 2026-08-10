@@ -382,6 +382,13 @@ describe('agent API client', () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
+  it('recognizes an authentication error carried inside a successful HTTP response', async () => {
+    const fetcher = vi.fn(async () => Response.json({ code: 401, message: 'not logged in', data: null }))
+
+    await expect(createAgentClient({ fetch: fetcher }).listConversations())
+      .rejects.toMatchObject({ code: 'COMMON_401', status: 401 })
+  })
+
   it('normalizes network failures', async () => {
     const client = createAgentClient({ fetch: vi.fn(async () => { throw new TypeError('offline') }) })
     await expect(client.getConversation(1)).rejects.toMatchObject({ code: 'NETWORK_ERROR' })

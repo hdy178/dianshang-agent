@@ -15,6 +15,7 @@ import com.macro.mall.agent.domain.model.ProductModels.ProductSort;
 import com.macro.mall.agent.domain.model.ProductModels.ProductSummary;
 import com.macro.mall.agent.domain.port.MemberPreferencePort;
 import com.macro.mall.agent.domain.port.CheckoutPort;
+import com.macro.mall.agent.domain.port.CurrentTimePort;
 import com.macro.mall.agent.domain.port.HumanServicePort;
 import com.macro.mall.agent.domain.port.OrderQueryPort;
 import com.macro.mall.agent.domain.port.ProductCatalogPort;
@@ -52,6 +53,7 @@ public class ShoppingToolFactory {
     private final CheckoutPort checkout;
     private final OrderQueryPort orders;
     private final HumanServicePort humanService;
+    private final CurrentTimePort currentTime;
     private final boolean extendedTools;
     private final Validator validator;
     private final ObjectMapper strictJson;
@@ -59,7 +61,7 @@ public class ShoppingToolFactory {
     public ShoppingToolFactory(ProductCatalogPort catalog, PromotionPort promotions,
                                MemberPreferencePort preferences, PendingActionService pendingActions,
                                Validator validator, ObjectMapper objectMapper) {
-        this(catalog, promotions, preferences, pendingActions, null, null, null,
+        this(catalog, promotions, preferences, pendingActions, null, null, null, null,
                 validator, objectMapper, false);
     }
 
@@ -67,16 +69,25 @@ public class ShoppingToolFactory {
     public ShoppingToolFactory(ProductCatalogPort catalog, PromotionPort promotions,
                                MemberPreferencePort preferences, PendingActionService pendingActions,
                                CheckoutPort checkout, OrderQueryPort orders,
+                               HumanServicePort humanService, CurrentTimePort currentTime, Validator validator,
+                               ObjectMapper objectMapper) {
+        this(catalog, promotions, preferences, pendingActions, checkout, orders, humanService, currentTime,
+                validator, objectMapper, true);
+    }
+
+    public ShoppingToolFactory(ProductCatalogPort catalog, PromotionPort promotions,
+                               MemberPreferencePort preferences, PendingActionService pendingActions,
+                               CheckoutPort checkout, OrderQueryPort orders,
                                HumanServicePort humanService, Validator validator,
                                ObjectMapper objectMapper) {
-        this(catalog, promotions, preferences, pendingActions, checkout, orders, humanService,
+        this(catalog, promotions, preferences, pendingActions, checkout, orders, humanService, null,
                 validator, objectMapper, true);
     }
 
     private ShoppingToolFactory(ProductCatalogPort catalog, PromotionPort promotions,
                                 MemberPreferencePort preferences, PendingActionService pendingActions,
                                 CheckoutPort checkout, OrderQueryPort orders,
-                                HumanServicePort humanService, Validator validator,
+                                HumanServicePort humanService, CurrentTimePort currentTime, Validator validator,
                                 ObjectMapper objectMapper, boolean extendedTools) {
         this.catalog = catalog;
         this.promotions = promotions;
@@ -85,6 +96,7 @@ public class ShoppingToolFactory {
         this.checkout = checkout;
         this.orders = orders;
         this.humanService = humanService;
+        this.currentTime = currentTime;
         this.extendedTools = extendedTools;
         this.validator = validator;
         this.strictJson = objectMapper.copy()
@@ -93,7 +105,7 @@ public class ShoppingToolFactory {
 
     public ToolCallback[] create(AgentExecutionContext context) {
         ShoppingTools tools = new ShoppingTools(context, catalog, promotions, preferences,
-                pendingActions, checkout, orders, humanService);
+                pendingActions, checkout, orders, humanService, currentTime);
         Map<String, Class<?>> inputs = new java.util.LinkedHashMap<>();
         inputs.put("searchProducts", SearchProductsInput.class);
         inputs.put("getProductDetails", ProductIdsInput.class);
@@ -101,6 +113,9 @@ public class ShoppingToolFactory {
         inputs.put("calculateBestPromotion", PromotionInput.class);
         inputs.put("getMemberPreferences", EmptyInput.class);
         inputs.put("prepareAddToCart", PrepareCartInput.class);
+        if (currentTime != null) {
+            inputs.put("getCurrentTime", CurrentTimeInput.class);
+        }
         if (extendedTools) {
             inputs.put("queryCart", EmptyInput.class);
             inputs.put("prepareCheckout", PrepareCheckoutInput.class);
@@ -125,11 +140,12 @@ public class ShoppingToolFactory {
         private final CheckoutPort checkout;
         private final OrderQueryPort orders;
         private final HumanServicePort humanService;
+        private final CurrentTimePort currentTime;
 
         private ShoppingTools(AgentExecutionContext context, ProductCatalogPort catalog,
                               PromotionPort promotions, MemberPreferencePort preferences,
                               PendingActionService pendingActions, CheckoutPort checkout,
-                              OrderQueryPort orders, HumanServicePort humanService) {
+                              OrderQueryPort orders, HumanServicePort humanService, CurrentTimePort currentTime) {
             this.context = context;
             this.catalog = catalog;
             this.promotions = promotions;
@@ -138,6 +154,7 @@ public class ShoppingToolFactory {
             this.checkout = checkout;
             this.orders = orders;
             this.humanService = humanService;
+            this.currentTime = currentTime;
         }
 
         @Tool(description = "Search listed products with validated constraints. Page is zero-based; start at page 0")
@@ -206,6 +223,11 @@ public class ShoppingToolFactory {
             return new PendingActionView(action.id(), productId, skuId, quantity,
                     action.status().name(), action.expiresAt(),
                     "Confirm this action in the dedicated confirmation panel");
+        }
+
+        @Tool(description = "Read the current server time in a valid IANA timezone; never infer time yourself")
+        CurrentTimePort.CurrentTime getCurrentTime(@Size(max = 64) String zoneId) {
+            return currentTime.now(zoneId);
         }
 
         @Tool(description = "Read the authenticated member's current shopping cart")
@@ -287,6 +309,9 @@ public class ShoppingToolFactory {
 
     public record PrepareCartInput(@Positive long productId, @Positive long skuId,
                                    @Min(1) @Max(5) int quantity) {
+    }
+
+    public record CurrentTimeInput(@Size(max = 64) String zoneId) {
     }
 
     public record PrepareCheckoutInput(

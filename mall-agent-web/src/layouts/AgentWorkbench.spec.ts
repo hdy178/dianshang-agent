@@ -89,6 +89,19 @@ describe('AgentWorkbench', () => {
     expect(wrapper.findAll('[data-role="USER"]')).toHaveLength(1)
   })
 
+  it('shows actionable guidance without exposing protocol error codes', async () => {
+    const client = {
+      listConversations: vi.fn(async () => ({ items: [], page: 0, size: 20, hasNext: false })),
+    } as unknown as AgentClient
+    const store = useConversationStore(client)
+    store.errorCode = 'INVALID_REST_RESPONSE'
+    const wrapper = mount(AgentWorkbench, { props: { store } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('响应数据异常，请重新发送请求。')
+    expect(wrapper.text()).not.toContain('INVALID_REST_RESPONSE')
+  })
+
   it('aborts active streaming and implements responsive drawers with focus return', async () => {
     const client = {
       listConversations: vi.fn(async () => ({ items: [summary(1)], page: 0, size: 20, hasNext: false })),

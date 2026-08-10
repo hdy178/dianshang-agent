@@ -4,6 +4,7 @@ import static com.macro.mall.agent.api.dto.AgentApiModels.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.macro.mall.agent.api.sse.AgentSseMapper;
+import com.macro.mall.agent.api.sse.AgentSseKeepAlive;
 import com.macro.mall.agent.api.sse.AgentSseMapper.AgentSseData;
 import com.macro.mall.agent.application.AgentConversationService;
 import com.macro.mall.agent.application.AgentEventReplayService;
@@ -39,18 +40,21 @@ public class AgentConversationController {
     private final AgentOrchestrator orchestrator;
     private final AgentEventReplayService replay;
     private final AgentSseMapper sse;
+    private final AgentSseKeepAlive keepAlive;
     private final ObjectMapper json;
 
     public AgentConversationController(CurrentMemberPort currentMember,
                                        AgentConversationService conversations,
                                        AgentOrchestrator orchestrator,
                                        AgentEventReplayService replay, AgentSseMapper sse,
+                                       AgentSseKeepAlive keepAlive,
                                        ObjectMapper json) {
         this.currentMember = currentMember;
         this.conversations = conversations;
         this.orchestrator = orchestrator;
         this.replay = replay;
         this.sse = sse;
+        this.keepAlive = keepAlive;
         this.json = json;
     }
 
@@ -88,19 +92,20 @@ public class AgentConversationController {
             @Valid @RequestBody SendAgentMessageRequest request) {
         long owner = memberId();
         conversations.requireOwned(conversationId, owner);
-        return orchestrator.stream(new AgentTurnCommand(conversationId, owner, request.content()))
-                .map(sse::toProtocolSafeServerSentEvent);
+        return keepAlive.wrap(orchestrator.stream(
+                new AgentTurnCommand(conversationId, owner, request.content()))
+                .map(sse::toProtocolSafeServerSentEvent));
     }
 
     @GetMapping(path = "/{conversationId}/messages/{messageId}/events",
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<AgentSseData>> replay(
-            @PathVariable @Positive long conversationId,
-            @PathVariable @Positive long messageId,
-            @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId) {
+        @PathVariable @Positive long conversationId,
+        @PathVariable @Positive long messageId,
+        @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId) {
         String validatedLastEventId = validateLastEventId(lastEventId);
-        return replay.replay(conversationId, messageId, memberId(), validatedLastEventId)
-                .map(sse::toProtocolSafeServerSentEvent);
+        return keepAlive.wrap(replay.replay(conversationId, messageId, memberId(),
+                validatedLastEventId).map(sse::toProtocolSafeServerSentEvent));
     }
 
     private static String validateLastEventId(String value) {

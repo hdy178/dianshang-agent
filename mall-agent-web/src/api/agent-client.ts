@@ -23,6 +23,7 @@ import {
 
 const DEFAULT_MAX_SSE_BUFFER_BYTES = 1_048_576
 const MAX_ERROR_BODY_BYTES = 65_536
+export const AGENT_AUTH_REQUIRED_EVENT = 'mall:agent:authentication-required'
 type Fetch = typeof globalThis.fetch
 let defaultAccessToken: string | null = null
 
@@ -203,7 +204,14 @@ async function httpError(response: Response): Promise<AgentApiError> {
 }
 
 function normalizeFailure(error: unknown): never {
-  if (error instanceof AgentApiError || error instanceof AgentProtocolError) throw error
+  if (error instanceof AgentApiError) {
+    if (error.status === 401 || error.status === 403) {
+      clearAgentAccessToken()
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(AGENT_AUTH_REQUIRED_EVENT))
+    }
+    throw error
+  }
+  if (error instanceof AgentProtocolError) throw error
   if (error instanceof DOMException && error.name === 'AbortError') {
     throw new AgentApiError('REQUEST_ABORTED', null, null, true)
   }
@@ -229,7 +237,16 @@ async function parseSuccess<T>(response: Response, schema: z.ZodType<T>): Promis
   try { body = await response.json() }
   catch { throw new AgentProtocolError('MALFORMED_REST_JSON') }
   const parsed = commonSuccessEnvelope(schema).safeParse(body)
-  if (!parsed.success) throw new AgentProtocolError('INVALID_REST_RESPONSE')
+  if (!parsed.success) {
+    const commonError = commonErrorEnvelopeSchema.safeParse(body)
+    if (commonError.success && commonError.data.code !== 200) {
+      const businessStatus = commonError.data.code >= 400 && commonError.data.code <= 599
+        ? commonError.data.code
+        : response.status
+      throw new AgentApiError(`COMMON_${commonError.data.code}`, businessStatus)
+    }
+    throw new AgentProtocolError('INVALID_REST_RESPONSE')
+  }
   return parsed.data.data
 }
 

@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getCartListAPI } from '@/apis/cart'
+import { CART_COUNT_EVENT, getCartQuantity } from '@/utils/cart-count'
 
 const hash = ref(typeof window === 'undefined' ? '' : window.location.hash)
 const keyword = ref('')
+const cartCount = ref(0)
 
 const hiddenRoutes = new Set([
   '/pages/index/index',
@@ -41,6 +44,23 @@ const search = () => {
 
 const openAgent = () => window.dispatchEvent(new CustomEvent('mall:agent-open'))
 
+const updateCartCount = (event: Event) => {
+  cartCount.value = Math.max(0, Number((event as CustomEvent<number>).detail) || 0)
+}
+
+const loadCartCount = async () => {
+  if (!uni.getStorageSync('token')) {
+    cartCount.value = 0
+    return
+  }
+  try {
+    const response = await getCartListAPI()
+    cartCount.value = getCartQuantity(response.data)
+  } catch {
+    cartCount.value = 0
+  }
+}
+
 watch(visible, (active) => {
   document.documentElement.classList.toggle('mall-desktop-shell-active', active)
 }, { immediate: true })
@@ -49,11 +69,14 @@ onMounted(() => {
   window.addEventListener('hashchange', updateRoute)
   window.addEventListener('popstate', updateRoute)
   navigationMethods.forEach(method => uni.addInterceptor(method, routeInterceptor))
+  window.addEventListener(CART_COUNT_EVENT, updateCartCount)
+  loadCartCount()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', updateRoute)
   window.removeEventListener('popstate', updateRoute)
   navigationMethods.forEach(method => uni.removeInterceptor(method))
+  window.removeEventListener(CART_COUNT_EVENT, updateCartCount)
   document.documentElement.classList.remove('mall-desktop-shell-active')
 })
 </script>
@@ -90,7 +113,10 @@ onBeforeUnmount(() => {
         <button class="shell-search-submit" @click="search">搜索</button>
       </div>
       <button class="shell-agent" @click="openAgent"><span>AI</span> 智能导购</button>
-      <button class="shell-cart" @click="navigate('/pages/cart/cart', true)">购物车</button>
+      <button class="shell-cart" @click="navigate('/pages/cart/cart', true)">
+        购物车
+        <span data-testid="desktop-cart-count" class="shell-cart-count">{{ cartCount }}</span>
+      </button>
     </div>
     <div class="shell-nav">
       <nav class="shell-container" aria-label="商城主导航">
@@ -128,6 +154,8 @@ onBeforeUnmount(() => {
 .shell-search-submit { align-self: stretch; height: 36px; color: #fff !important; background: #e1251b !important; font-weight: 700 !important; }
 .shell-agent, .shell-cart { height: 40px; padding: 0 14px !important; border: 1px solid #ddd !important; white-space: nowrap; }
 .shell-agent { color: #c81623 !important; }
+.shell-cart { position: relative; min-width: 82px; }
+.shell-cart-count { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; color: #fff; background: #e1251b; font-size: 10px; font-weight: 700; }
 .shell-agent span { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 5px; border-radius: 2px; color: #fff; background: #e1251b; font-size: 9px; font-weight: 800; }
 .shell-nav { height: 40px; color: #fff; background: #25272a; }
 .shell-nav nav { display: flex; height: 100%; }

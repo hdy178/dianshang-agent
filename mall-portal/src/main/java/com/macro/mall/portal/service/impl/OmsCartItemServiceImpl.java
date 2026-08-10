@@ -1,6 +1,7 @@
 package com.macro.mall.portal.service.impl;
 
 import cn.hutool.core.collection.CollUtil;
+import com.macro.mall.common.exception.Asserts;
 import com.macro.mall.mapper.OmsCartItemMapper;
 import com.macro.mall.model.OmsCartItem;
 import com.macro.mall.model.OmsCartItemExample;
@@ -86,6 +87,11 @@ public class OmsCartItemServiceImpl implements OmsCartItemService {
         }
         List<CartPromotionItem> cartPromotionItemList = new ArrayList<>();
         if(!CollectionUtils.isEmpty(cartItemList)){
+            boolean containsUnavailableProduct = cartItemList.stream()
+                    .anyMatch(item -> productDao.getCartProduct(item.getProductId()) == null);
+            if (containsUnavailableProduct) {
+                Asserts.fail("购物车中有已失效商品，请返回购物车删除后重试");
+            }
             cartPromotionItemList = promotionService.calcCartPromotion(cartItemList);
         }
         return cartPromotionItemList;

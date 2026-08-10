@@ -120,7 +120,7 @@ class ConsumerPurchaseFlowTest {
                 List.of(laptop.cartItemId(), television.cartItemId()), 950001L, null, "SANDBOX"));
         checkoutId = checkout.checkoutId();
         assertThat(checkout.shops()).extracting(shop -> shop.shopId())
-                .containsExactlyInAnyOrder(920001L, 920002L);
+                .containsExactlyInAnyOrder(920001L, 920003L);
         assertThat(checkout.shops()).allSatisfy(shop -> assertThat(shop.items()).hasSize(1));
 
         var created = commerce.createOrders(checkout.checkoutId(), "orders-" + run);

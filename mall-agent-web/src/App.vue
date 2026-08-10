@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MemberLogin from './components/auth/MemberLogin.vue'
-import { hasAgentSessionCredential } from './api/agent-client'
+import { AGENT_AUTH_REQUIRED_EVENT, hasAgentSessionCredential } from './api/agent-client'
 import { resolveAgentRuntime } from './config/runtime'
 import AgentWorkbench from './layouts/AgentWorkbench.vue'
 
@@ -12,6 +12,10 @@ const authBypass = computed(() => props.authBypass === true
 const requiresLogin = computed(() => resolveAgentRuntime(runtimeValue.value).runtime === 'prod'
   && !authBypass.value)
 const authenticated = ref(hasAgentSessionCredential())
+const requireAuthentication = () => { authenticated.value = false }
+
+onMounted(() => window.addEventListener(AGENT_AUTH_REQUIRED_EVENT, requireAuthentication))
+onBeforeUnmount(() => window.removeEventListener(AGENT_AUTH_REQUIRED_EVENT, requireAuthentication))
 </script>
 
 <template>

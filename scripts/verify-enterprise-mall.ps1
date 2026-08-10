@@ -20,11 +20,20 @@ function Assert-Http([string]$Url, [string]$Name, [int]$TimeoutSeconds = 45) {
     throw "$Name did not become ready within $TimeoutSeconds seconds: $lastFailure"
 }
 
+function Assert-Image([string]$Url, [string]$Name) {
+    $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 15
+    if ($response.StatusCode -ne 200 -or $response.Headers['Content-Type'] -notlike 'image/*' -or
+        $response.RawContentLength -lt 1024) {
+        throw "$Name did not return a non-empty image response."
+    }
+    Write-Output "PASS: $Name"
+}
+
 & (Join-Path $repo 'scripts\mysql\Test-EnterpriseDatabase.ps1')
 Assert-Http 'http://127.0.0.1:4173/' 'desktop storefront'
 Assert-Http 'http://127.0.0.1:4174/agent-ui/' 'Agent workbench'
 Assert-Http 'http://127.0.0.1:8085/actuator/health' 'Portal health'
-Assert-Http 'http://127.0.0.1:8085/local/products/1001.jpg' 'catalog image'
+Assert-Image 'http://127.0.0.1:8085/local/catalog/amazon-2023/B077BNJHVJ.jpg' 'source catalog image'
 
 $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8085/actuator/health' -TimeoutSec 15
 if ($health.status -ne 'UP') { throw 'Portal health is not UP.' }

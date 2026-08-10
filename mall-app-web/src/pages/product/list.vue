@@ -67,7 +67,7 @@
           @click="handleNavToDetail(item)"
         >
           <view class="image-wrapper">
-            <image :src="item.pic" mode="aspectFill"></image>
+            <image :src="item.pic" mode="aspectFill" @error="handleProductImageError(item)"></image>
           </view>
           <text class="title clamp">{{ item.name }}</text>
           <text class="title2">{{ item.subTitle }}</text>
@@ -127,6 +127,8 @@
 import { ref } from 'vue'
 import { onLoad, onPageScroll, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app'
 import { getCategoryTreeAPI, searchProductListAPI } from '@/apis/product'
+import { isLocalCatalogEnabled, localCatalogImage } from '@/utils/catalog'
+import { PRODUCT_IMAGE_FALLBACK } from '@/utils/image-fallback'
 import type { CategoryTreeNode, ProductListParam, PmsProduct } from '@/types/product'
 
 // ===== 常量 =====
@@ -161,7 +163,7 @@ const searchParam = ref<ProductListParam>({
 // ===== loadData =====
 // 加载分类树
 const loadCateList = async () => {
-  if (import.meta.env.VITE_LOCAL_CATALOG === 'true') {
+  if (isLocalCatalogEnabled()) {
     cateList.value = [
       { id: 1, name: '手机数码', children: [{ id: 11, name: '智能手机' }, { id: 12, name: '数码配件' }] },
       { id: 2, name: '电脑办公', children: [{ id: 21, name: '轻薄本' }, { id: 22, name: '游戏本' }, { id: 23, name: '办公设备' }] },
@@ -207,25 +209,31 @@ const loadData = async (type: 'refresh' | 'add' = 'add') => {
   }
 
   try {
-    if (import.meta.env.VITE_LOCAL_CATALOG === 'true') {
+    if (isLocalCatalogEnabled()) {
+      try {
+        const res = await searchProductListAPI(searchParam.value)
+        const list = res.data.list
+        productList.value = type === 'refresh' ? list : productList.value.concat(list)
+        loadingType.value = list.length < searchParam.value.pageSize ? 'nomore' : 'more'
+        if (type === 'refresh') uni.stopPullDownRefresh()
+        return
+      } catch (error) {
+        console.warn('local catalog API failed, falling back to static data', error)
+      }
       const keyword = searchParam.value.keyword?.toLowerCase() || ''
       const catalog: Array<[number, string, number, number, string, string, number, number]> = [
-        [1001, 'ThinkBook 14+ 2026', 6899, 12, '32G + 1T 高性能轻薄本', 'cate1.jpg', 21, 1260],
-        [1002, 'MateBook 14 Pro', 7199, 8, '2.8K 触控全面屏', 'cate2.jpg', 21, 968],
-        [1003, 'ROG 幻14 Air', 7499, 5, '高性能独显游戏本', 'cate3.jpg', 22, 735],
-        [1004, 'ThinkPad X1 Carbon', 9999, 3, '旗舰商务办公本', 'cate4.jpg', 21, 526],
-        [2001, 'Mall Phone Pro 旗舰手机', 4299, 20, '16G + 512G 影像旗舰', 'cate5.jpg', 11, 2860],
-        [2002, 'Mall Phone Air 轻薄手机', 2999, 16, '12G + 256G 轻薄长续航', 'cate4.jpg', 11, 3152],
-        [2003, 'Mall Phone Max 大屏手机', 5299, 9, '16G + 1T 超大杯旗舰', 'cate3.jpg', 11, 1588],
-        [2004, 'Mall Phone Mini 小屏手机', 2499, 14, '8G + 256G 小屏手感', 'cate2.jpg', 11, 2261],
-        [3001, 'Mall Buds Pro 降噪耳机', 899, 42, '空间音频与智慧降噪', 'cate9.jpg', 12, 6840],
-        [3002, 'Mall Watch 智能手表', 1399, 31, '全天候健康管理', 'cate10.jpg', 12, 4326],
-        [4001, '4K 专业办公显示器', 2599, 18, '27 英寸高色准护眼屏', 'cate11.jpg', 23, 1927],
-        [4002, '人体工学办公椅', 1699, 24, '多维支撑 久坐舒适', 'cate12.jpg', 41, 3725],
-        [5001, '智能空气净化器', 2199, 11, '除醛净化 全屋循环', 'cate13.jpg', 31, 1682],
-        [5002, '多功能空气炸锅', 599, 28, '可视化大容量少油烹饪', 'cate14.jpg', 32, 5368],
-        [6001, '无线机械键盘', 499, 36, '三模连接 热插拔轴体', 'cate15.jpg', 23, 7481],
-        [6002, '轻量化无线鼠标', 329, 53, '低延迟长续航', 'cate16.jpg', 23, 9256],
+        [910000, '光域 Horizon Pro 14 英寸轻薄本', 6999, 120, '2.8K 高刷屏，32GB 内存，1TB 固态硬盘', localCatalogImage(910000), 21, 1680],
+        [910001, '光域 Horizon Air 13 便携本', 4999, 160, '长续航轻量机身，16GB + 1TB', localCatalogImage(910001), 21, 1320],
+        [910002, '光域 Horizon Studio 16 创作本', 8999, 80, '专业色域屏，独立显卡', localCatalogImage(910002), 22, 890],
+        [910003, '光域 Horizon Mini 迷你主机', 3599, 200, '小体积桌面主机，双屏输出', localCatalogImage(910003), 21, 760],
+        [910004, '光域 Horizon Tower 游戏台式机', 7999, 70, '高性能显卡，侧透散热机箱', localCatalogImage(910004), 22, 640],
+        [910005, '光域 Horizon Office 商用台式机', 4299, 180, '三年上门服务，预装正版系统', localCatalogImage(910005), 21, 580],
+        [910006, '光域 Horizon Flex 二合一电脑', 6299, 90, '触控翻转屏，手写笔套装', localCatalogImage(910006), 21, 430],
+        [910007, '光域 Horizon EDU 学习本', 3299, 220, '护眼屏与家长管理功能', localCatalogImage(910007), 21, 920],
+        [910008, '光域 View 27 4K 显示器', 1999, 260, '4K IPS，USB-C 一线连接', localCatalogImage(910008), 23, 1100],
+        [910009, '光域 View 24 商务显示器', 899, 340, '低蓝光，升降旋转支架', localCatalogImage(910009), 23, 960],
+        [910010, '光域 Print M200 双面打印机', 1299, 150, '自动双面，支持网络打印', localCatalogImage(910010), 23, 520],
+        [910011, '光域 Meet 4K 会议摄像头', 699, 300, '4K 画质，双麦克风降噪', localCatalogImage(910011), 23, 740],
       ]
       let localProducts: PmsProduct[] = catalog.map(([id, name, price, stock, subTitle, image, categoryId, sale]) => ({
         id, brandId: 0, brandName: 'Mall 本地精选', productCategoryId: categoryId, productCategoryName: '精选商品',
@@ -399,6 +407,10 @@ const handleNavToDetail = (item: PmsProduct) => {
   uni.navigateTo({
     url: `/pages/product/product?id=${item.id}`,
   })
+}
+const handleProductImageError = (item: PmsProduct) => {
+  item.pic = PRODUCT_IMAGE_FALLBACK
+  item.albumPics = PRODUCT_IMAGE_FALLBACK
 }
 
 // 跳转到搜索页

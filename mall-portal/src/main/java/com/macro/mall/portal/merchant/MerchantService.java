@@ -179,6 +179,9 @@ public class MerchantService {
         if (!LISTING_STATUSES.contains(request.listingStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "LISTING_STATUS_INVALID");
         }
+        if ("PUBLISHED".equals(request.listingStatus()) || "REVIEW".equals(request.listingStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "PRODUCT_REVIEW_REQUIRED");
+        }
         transactions.executeWithoutResult(status -> {
             jdbc.update(
                     "UPDATE mms_product_ownership SET listing_status=:status WHERE shop_id=:shopId AND product_id=:productId",

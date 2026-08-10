@@ -46,16 +46,19 @@ public class PmsPortalProductServiceImpl implements PmsPortalProductService {
         PageHelper.startPage(pageNum, pageSize);
         PmsProductExample example = new PmsProductExample();
         PmsProductExample.Criteria criteria = example.createCriteria();
-        criteria.andDeleteStatusEqualTo(0);
-        criteria.andPublishStatusEqualTo(1);
+        applyPublishedFilters(criteria, brandId, productCategoryId);
         if (StrUtil.isNotEmpty(keyword)) {
-            criteria.andNameLike("%" + keyword + "%");
-        }
-        if (brandId != null) {
-            criteria.andBrandIdEqualTo(brandId);
-        }
-        if (productCategoryId != null) {
-            criteria.andProductCategoryIdEqualTo(productCategoryId);
+            String term = "%" + keyword.trim() + "%";
+            criteria.andNameLike(term);
+            PmsProductExample.Criteria keywordsCriteria = example.or();
+            applyPublishedFilters(keywordsCriteria, brandId, productCategoryId);
+            keywordsCriteria.andKeywordsLike(term);
+            PmsProductExample.Criteria brandCriteria = example.or();
+            applyPublishedFilters(brandCriteria, brandId, productCategoryId);
+            brandCriteria.andBrandNameLike(term);
+            PmsProductExample.Criteria categoryCriteria = example.or();
+            applyPublishedFilters(categoryCriteria, brandId, productCategoryId);
+            categoryCriteria.andProductCategoryNameLike(term);
         }
         //1->按新品；2->按销量；3->价格从低到高；4->价格从高到低
         if (sort == 1) {
@@ -68,6 +71,17 @@ public class PmsPortalProductServiceImpl implements PmsPortalProductService {
             example.setOrderByClause("price desc");
         }
         return productMapper.selectByExample(example);
+    }
+
+    private void applyPublishedFilters(PmsProductExample.Criteria criteria, Long brandId, Long productCategoryId) {
+        criteria.andDeleteStatusEqualTo(0);
+        criteria.andPublishStatusEqualTo(1);
+        if (brandId != null) {
+            criteria.andBrandIdEqualTo(brandId);
+        }
+        if (productCategoryId != null) {
+            criteria.andProductCategoryIdEqualTo(productCategoryId);
+        }
     }
 
     @Override

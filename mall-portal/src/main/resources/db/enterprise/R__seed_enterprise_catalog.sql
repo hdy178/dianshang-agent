@@ -130,17 +130,35 @@ INSERT INTO pms_product (
     (910034,900004,900006,'极昼 冷榨花生油 5L','/local/products/3003.jpg','ENT-910034',0,1,0,1,1,66,880,139.00,129.00,1,1,'物理压榨，浓郁花生香','家庭煎炒烹炸食用油。',159.00,540,45,'桶',5000.00,0,'1,2,3','花生油 冷榨 食用油','企业种子商品','/local/products/3003.jpg','自然花生香气','批次质检可查询','<p>物理压榨工艺，密封避光保存。</p>','<p>冷榨花生油 5L</p>',1,'极昼','粮油零食'),
     (910035,900004,900006,'极昼 全麦吐司 600g','/local/products/3004.jpg','ENT-910035',0,1,1,1,1,65,1680,29.90,25.90,0,0,'高含量全麦粉，短保新鲜','早餐和轻食搭配面包。',35.90,360,30,'袋',600.00,0,'1,2,3','吐司 全麦 早餐','企业种子商品','/local/products/3004.jpg','新鲜短保全麦吐司','每日排产发货','<p>开封后请密封并尽快食用。</p>','<p>全麦吐司 600g</p>',1,'极昼','粮油零食')
 ON DUPLICATE KEY UPDATE
-    brand_id = VALUES(brand_id), product_category_id = VALUES(product_category_id), name = VALUES(name),
-    pic = VALUES(pic), product_sn = VALUES(product_sn), delete_status = VALUES(delete_status),
-    publish_status = VALUES(publish_status), new_status = VALUES(new_status),
-    recommand_status = VALUES(recommand_status), verify_status = VALUES(verify_status),
-    sort = VALUES(sort), price = VALUES(price), promotion_price = VALUES(promotion_price),
-    sub_title = VALUES(sub_title), description = VALUES(description), original_price = VALUES(original_price),
-    stock = VALUES(stock), low_stock = VALUES(low_stock), service_ids = VALUES(service_ids),
-    keywords = VALUES(keywords), album_pics = VALUES(album_pics), detail_title = VALUES(detail_title),
-    detail_desc = VALUES(detail_desc), detail_html = VALUES(detail_html),
-    detail_mobile_html = VALUES(detail_mobile_html), promotion_type = VALUES(promotion_type),
-    brand_name = VALUES(brand_name), product_category_name = VALUES(product_category_name);
+    brand_id = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.brand_id, VALUES(brand_id)),
+    product_category_id = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.product_category_id, VALUES(product_category_id)),
+    name = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.name, VALUES(name)),
+    pic = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.pic, VALUES(pic)),
+    product_sn = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.product_sn, VALUES(product_sn)),
+    delete_status = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.delete_status, VALUES(delete_status)),
+    publish_status = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.publish_status, VALUES(publish_status)),
+    new_status = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.new_status, VALUES(new_status)),
+    recommand_status = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.recommand_status, VALUES(recommand_status)),
+    verify_status = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.verify_status, VALUES(verify_status)),
+    sort = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.sort, VALUES(sort)),
+    sale = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.sale, VALUES(sale)),
+    price = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.price, VALUES(price)),
+    promotion_price = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.promotion_price, VALUES(promotion_price)),
+    sub_title = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.sub_title, VALUES(sub_title)),
+    description = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.description, VALUES(description)),
+    original_price = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.original_price, VALUES(original_price)),
+    stock = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.stock, VALUES(stock)),
+    low_stock = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.low_stock, VALUES(low_stock)),
+    service_ids = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.service_ids, VALUES(service_ids)),
+    keywords = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.keywords, VALUES(keywords)),
+    album_pics = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.album_pics, VALUES(album_pics)),
+    detail_title = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.detail_title, VALUES(detail_title)),
+    detail_desc = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.detail_desc, VALUES(detail_desc)),
+    detail_html = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.detail_html, VALUES(detail_html)),
+    detail_mobile_html = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.detail_mobile_html, VALUES(detail_mobile_html)),
+    promotion_type = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.promotion_type, VALUES(promotion_type)),
+    brand_name = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.brand_name, VALUES(brand_name)),
+    product_category_name = IF(pms_product.id BETWEEN 910000 AND 910035, pms_product.product_category_name, VALUES(product_category_name));
 
 INSERT INTO pms_sku_stock (
     id, product_id, sku_code, price, stock, low_stock, pic, sale, promotion_price,
@@ -173,9 +191,9 @@ SELECT
     product.id,
     CASE
         WHEN product.id BETWEEN 910000 AND 910011 THEN 920001
-        WHEN product.id BETWEEN 910012 AND 910019 THEN 920002
-        WHEN product.id BETWEEN 910020 AND 910030 THEN 920003
-        ELSE 920004
+        WHEN product.id BETWEEN 910012 AND 910025 THEN 920003
+        WHEN product.id BETWEEN 910026 AND 910031 THEN 920004
+        ELSE 920003
     END,
     product.product_sn,
     'PUBLISHED',

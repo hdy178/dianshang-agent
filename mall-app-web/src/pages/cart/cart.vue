@@ -80,6 +80,7 @@ import { useMemberStore } from '@/stores/member'
 import { getCartListAPI, deleteCartAPI, updateCartQuantityAPI, clearCartAPI } from '@/apis/cart'
 import type { CartItem } from '@/types/cart'
 import uniNumberBox from '@/components/uni-number-box.vue'
+import { getCartQuantity, publishCartCount } from '@/utils/cart-count'
 
 // ===== Store 相关 =====
 // 获取会员store
@@ -119,6 +120,7 @@ const loadData = async () => {
       item.spDataStr = spDataStr
       return item
     })
+    publishCartCount(getCartQuantity(cartList.value))
     calcTotal()
   } catch (e) {
     console.error('加载购物车失败', e)
@@ -179,6 +181,7 @@ const handleNumberChange = async (data: { number: number; index: number }) => {
   try {
     await updateCartQuantityAPI({ id: cartItem.id, quantity: data.number })
     cartItem.quantity = data.number
+    publishCartCount(getCartQuantity(cartList.value))
     calcTotal()
   } catch (e) {
     console.error('更新数量失败', e)
@@ -191,6 +194,7 @@ const handleDeleteCartItem = async (index: number) => {
   try {
     await deleteCartAPI({ ids: row.id })
     cartList.value.splice(index, 1)
+    publishCartCount(getCartQuantity(cartList.value))
     calcTotal()
     uni.hideLoading()
   } catch (e) {
@@ -214,6 +218,7 @@ const handleClearCart = () => {
         try {
           await clearCartAPI()
           cartList.value = []
+          publishCartCount(0)
         } catch (err) {
           console.error('清空失败', err)
         }

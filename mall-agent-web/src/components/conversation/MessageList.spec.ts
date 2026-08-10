@@ -13,6 +13,22 @@ describe('MessageList', () => {
     expect(wrapper.get('[aria-live="polite"]').text()).toContain('正在生成')
   })
 
+  it('renders markdown product rows as compact cards instead of a raw table', () => {
+    const wrapper = mount(MessageList, {
+      props: {
+        messages: [{
+          id: 1,
+          role: 'ASSISTANT',
+          content: '推荐以下商品：\n| 商品名称 | 价格 | 库存 |\n| --- | --- | --- |\n| Logitech K400 无线键盘 | ¥158.04 | ✅ 有货 |',
+        }],
+        assistantDraft: '', busy: false,
+      },
+    })
+
+    expect(wrapper.get('[data-testid="inline-product-list"]').text()).toContain('Logitech K400 无线键盘')
+    expect(wrapper.text()).not.toContain('| --- | --- | --- |')
+  })
+
   it.each([
     [{ interrupted: true }, '本次生成已停止'],
     [{ errorCode: 'NETWORK_ERROR' }, '消息发送失败'],

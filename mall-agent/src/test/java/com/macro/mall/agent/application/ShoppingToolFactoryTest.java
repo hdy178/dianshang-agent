@@ -22,6 +22,7 @@ import com.macro.mall.agent.domain.model.ProductModels.ProductSummary;
 import com.macro.mall.agent.domain.model.ProductModels.SkuDetails;
 import com.macro.mall.agent.domain.port.CartPort;
 import com.macro.mall.agent.domain.port.CheckoutPort;
+import com.macro.mall.agent.domain.port.CurrentTimePort;
 import com.macro.mall.agent.domain.port.HumanServicePort;
 import com.macro.mall.agent.domain.port.MemberPreferencePort;
 import com.macro.mall.agent.domain.port.OrderQueryPort;
@@ -56,6 +57,7 @@ class ShoppingToolFactoryTest {
     private final CheckoutPort checkout = org.mockito.Mockito.mock(CheckoutPort.class);
     private final OrderQueryPort orders = org.mockito.Mockito.mock(OrderQueryPort.class);
     private final HumanServicePort humanService = org.mockito.Mockito.mock(HumanServicePort.class);
+    private final CurrentTimePort currentTime = org.mockito.Mockito.mock(CurrentTimePort.class);
     private Validator validator;
     private ShoppingToolFactory factory;
 
@@ -63,7 +65,7 @@ class ShoppingToolFactoryTest {
     void setUp() {
         validator = Validation.buildDefaultValidatorFactory().getValidator();
         factory = new ShoppingToolFactory(catalog, promotions, preferences, pendingActions,
-                checkout, orders, humanService, validator, json);
+                checkout, orders, humanService, currentTime, validator, json);
     }
 
     @Test
@@ -73,7 +75,7 @@ class ShoppingToolFactoryTest {
         assertThat(callbacks).extracting(callback -> callback.getToolDefinition().name())
                 .containsExactlyInAnyOrder("searchProducts", "getProductDetails", "compareProducts",
                         "calculateBestPromotion", "getMemberPreferences", "prepareAddToCart",
-                        "queryCart", "prepareCheckout", "queryOrders", "prepareOrder",
+                        "getCurrentTime", "queryCart", "prepareCheckout", "queryOrders", "prepareOrder",
                         "requestHumanService");
         assertThat(callbacks).allSatisfy(callback -> {
             String schema = callback.getToolDefinition().inputSchema();
@@ -206,6 +208,17 @@ class ShoppingToolFactoryTest {
         }
 
         verify(pendingActions, never()).prepare(anyLong(), anyLong(), any(), anyString());
+    }
+
+    @Test
+    void currentTimeIsReadFromTheServerPort() throws Exception {
+        when(currentTime.now("Asia/Shanghai")).thenReturn(new CurrentTimePort.CurrentTime(
+                NOW, "Asia/Shanghai", "2026-08-08T18:00:00+08:00"));
+
+        JsonNode result = call("getCurrentTime", "{\"zoneId\":\"Asia/Shanghai\"}");
+
+        verify(currentTime).now("Asia/Shanghai");
+        assertThat(result.path("localTime").asText()).isEqualTo("2026-08-08T18:00:00+08:00");
     }
 
     @Test

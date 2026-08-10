@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 const open = ref(false)
+const launched = ref(false)
 const ready = ref(false)
 const frame = ref<HTMLIFrameElement | null>(null)
 
@@ -17,6 +18,7 @@ const storefrontRoutes: Record<string, { path: string; tab: boolean }> = {
 }
 
 const show = () => {
+  launched.value = true
   open.value = true
   document.documentElement.classList.add('mall-agent-open')
 }
@@ -64,7 +66,7 @@ onBeforeUnmount(() => {
   </button>
 
   <div class="agent-backdrop" :class="{ visible: open }" @click="hide"></div>
-  <aside class="agent-dock" :class="{ visible: open }" aria-label="Mall AI 智能导购">
+  <aside class="agent-dock" :class="{ visible: open }" aria-label="Mall AI 智能导购" :aria-hidden="!open">
     <header class="dock-header">
       <div class="dock-title">
         <span class="dock-mark">AI</span>
@@ -78,8 +80,9 @@ onBeforeUnmount(() => {
         @click="hide" @keydown.enter.prevent="hide" @keydown.space.prevent="hide"
       >×</button>
     </header>
-    <div v-if="!ready" class="dock-loading">正在连接智能导购...</div>
+    <div v-if="launched && !ready" class="dock-loading">正在连接智能导购...</div>
     <iframe
+      v-if="launched"
       ref="frame"
       class="agent-frame"
       src="/agent-ui/?embedded=1"

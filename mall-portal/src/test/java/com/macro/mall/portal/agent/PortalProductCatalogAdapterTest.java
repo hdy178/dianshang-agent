@@ -2,6 +2,10 @@ package com.macro.mall.portal.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,6 +30,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -53,11 +58,12 @@ class PortalProductCatalogAdapterTest {
                 ProductSort.SALES, 2,
                 ProductSort.PRICE_ASC, 3,
                 ProductSort.PRICE_DESC, 4);
-        when(products.search("Java laptop", 5L, 7L, 3, 19, 0)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 3, 19, 1)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 3, 19, 2)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 3, 19, 3)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 3, 19, 4)).thenReturn(List.of());
+        PmsProduct matched = product(90L, "Java laptop", new BigDecimal("6999.00"), 5);
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 0)).thenReturn(List.of(matched));
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 1)).thenReturn(List.of(matched));
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 2)).thenReturn(List.of(matched));
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 3)).thenReturn(List.of(matched));
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 4)).thenReturn(List.of(matched));
 
         expectedSorts.forEach((sort, mallSort) -> adapter.search(new ProductSearchCriteria(
                 "Java laptop", 5L, 7L, null, null, sort, 2, 19)));
@@ -92,6 +98,23 @@ class PortalProductCatalogAdapterTest {
     }
 
     @Test
+    void searchFallsBackToModelTokenWhenWholePhraseMisses() {
+        PmsProduct matched = product(88L, "Logitech Wireless Touch Keyboard K400", new BigDecimal("158.04"), 12);
+        doReturn(List.of(), List.of(matched)).when(products)
+                .search(anyString(), eq(null), eq(null), eq(1), eq(20), eq(0));
+
+        List<ProductSummary> result = adapter.search(new ProductSearchCriteria(
+                "Logitech wireless touch keyboard K400 purchase", null, null, null, null,
+                ProductSort.RELEVANCE, 0, 20));
+
+        assertThat(result).extracting(ProductSummary::productId).containsExactly(88L);
+        InOrder order = inOrder(products);
+        order.verify(products).search("Logitech wireless touch keyboard K400 purchase",
+                null, null, 1, 20, 0);
+        order.verify(products).search("K400", null, null, 1, 20, 0);
+    }
+
+    @Test
     void summaryMappingDoesNotExposeUnsafeImageAndRequiresUsableStock() {
         PmsProduct unsafe = product(1L, "Safe name", new BigDecimal("1.00"), 0);
         unsafe.setSubTitle("subtitle");
@@ -110,10 +133,10 @@ class PortalProductCatalogAdapterTest {
     void summaryMappingAllowsTheControlledLocalCatalogImagePath() {
         PmsProduct local = product(2L, "Local image", new BigDecimal("6299.00"), 3);
         local.setPic("/local/products/2003.jpg");
-        when(products.search("电脑", null, null, 1, 8, 2)).thenReturn(List.of(local));
+        when(products.search("computer", null, null, 1, 8, 2)).thenReturn(List.of(local));
 
         ProductSummary summary = adapter.search(new ProductSearchCriteria(
-                "电脑", null, null, null, new BigDecimal("8000"),
+                "computer", null, null, null, new BigDecimal("8000"),
                 ProductSort.SALES, 0, 8)).get(0);
 
         assertThat(summary.imageUrl()).isEqualTo("/local/products/2003.jpg");

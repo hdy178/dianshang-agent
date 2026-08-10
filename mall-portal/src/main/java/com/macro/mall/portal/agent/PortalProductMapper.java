@@ -28,7 +28,7 @@ final class PortalProductMapper {
     private static final int MAX_ATTRIBUTE_VALUE_LENGTH = 256;
     private static final int MAX_SPECIFICATION_LENGTH = 512;
     private static final Pattern LOCAL_PRODUCT_IMAGE = Pattern.compile(
-            "^/local/products/[A-Za-z0-9][A-Za-z0-9_-]{0,100}\\.(?:jpe?g|png|webp)$",
+            "^/local/(?:products|catalog/amazon-2023)/[A-Za-z0-9][A-Za-z0-9_-]{0,100}\\.(?:jpe?g|png|webp)$",
             Pattern.CASE_INSENSITIVE);
 
     private PortalProductMapper() {

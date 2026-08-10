@@ -43,16 +43,31 @@ class EnterpriseMigrationTest {
         assertThat(tableCount("cs_conversation")).isEqualTo(1);
         assertThat(tableCount("cs_message")).isEqualTo(1);
         assertThat(tableCount("cs_assignment")).isEqualTo(1);
+        assertThat(tableCount("ec_member_read_history")).isEqualTo(1);
+        assertThat(tableCount("ec_member_product_collection")).isEqualTo(1);
+        assertThat(tableCount("ec_member_brand_attention")).isEqualTo(1);
+        assertThat(tableCount("mms_shop_audit")).isEqualTo(1);
+        assertThat(tableCount("mms_shop_qualification")).isEqualTo(1);
+        assertThat(tableCount("mms_product_audit")).isEqualTo(1);
+        assertThat(tableCount("mms_home_resource")).isEqualTo(1);
+        assertThat(tableCount("mms_product_recommend_score")).isEqualTo(1);
     }
 
     @Test
     void seedsDesktopCatalogWithStableOwnershipAndImages() throws SQLException {
-        assertThat(queryLong("SELECT COUNT(*) FROM pms_product WHERE id BETWEEN 910000 AND 910099 AND publish_status=1"))
-                .isGreaterThanOrEqualTo(30);
-        assertThat(queryLong("SELECT COUNT(*) FROM mms_product_ownership WHERE product_id BETWEEN 910000 AND 910099"))
-                .isGreaterThanOrEqualTo(30);
-        assertThat(queryLong("SELECT COUNT(*) FROM pms_product WHERE id BETWEEN 910000 AND 910099 AND pic LIKE '/local/products/%'"))
-                .isGreaterThanOrEqualTo(30);
+        assertThat(queryLong("SELECT COUNT(*) FROM pms_product_source")).isEqualTo(36);
+        assertThat(queryLong("SELECT COUNT(*) FROM pms_product WHERE id BETWEEN 910000 AND 910035 AND publish_status=1"))
+                .isEqualTo(36);
+        assertThat(queryLong("SELECT COUNT(*) FROM pms_product WHERE (id < 910000 OR id > 910035) AND publish_status=1"))
+                .isZero();
+        assertThat(queryLong("SELECT COUNT(*) FROM mms_product_ownership WHERE product_id BETWEEN 910000 AND 910035"))
+                .isEqualTo(36);
+        assertThat(queryLong("SELECT COUNT(*) FROM pms_product WHERE id BETWEEN 910000 AND 910035 AND pic LIKE '/local/catalog/amazon-2023/%.jpg'"))
+                .isEqualTo(36);
+        assertThat(queryLong("SELECT COUNT(*) FROM sms_home_new_product WHERE product_id BETWEEN 910000 AND 910035 AND recommend_status=1"))
+                .isGreaterThanOrEqualTo(8);
+        assertThat(queryLong("SELECT COUNT(*) FROM sms_home_recommend_product WHERE product_id BETWEEN 910000 AND 910035 AND recommend_status=1"))
+                .isGreaterThanOrEqualTo(8);
     }
 
     private static long tableCount(String tableName) throws SQLException {

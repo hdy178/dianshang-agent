@@ -1,32 +1,47 @@
 <template>
-  <view class="content">
-    <!-- 顶部 Banner -->
-    <image src="/static/new_product_banner.png" mode="widthFix" class="banner-image"></image>
-    <!-- 板块标题 -->
-    <view class="section-tit">相关商品</view>
-    <!-- 商品列表 -->
-    <view class="goods-list">
+  <view class="desktop-discovery-page">
+    <view class="discovery-banner discovery-banner-new">
+      <image class="discovery-banner-image" :src="'/local/catalog/amazon-2023/B077BNJHVJ.jpg'" mode="aspectFill" />
+      <view class="discovery-banner-copy">
+        <text class="discovery-kicker">NEW ARRIVALS</text>
+        <text class="discovery-title">新品首发</text>
+        <text class="discovery-subtitle">精选近期上架商品，发现新设计与新体验</text>
+      </view>
+    </view>
+
+    <view class="discovery-heading">
+      <view>
+        <text class="discovery-heading-label">商城 / 新品首发</text>
+        <text class="discovery-heading-title">本周新品</text>
+      </view>
+      <text class="discovery-count">共 {{ productList.length }} 件</text>
+    </view>
+
+    <view class="discovery-product-grid">
       <view
-        v-for="(item, index) in productList"
-        :key="index"
-        class="goods-item"
+        v-for="item in productList"
+        :key="item.id"
+        class="discovery-product-card"
         @click="handleNavToDetail(item)"
       >
-        <view class="image-wrapper">
-          <image :src="item.pic" mode="aspectFit"></image>
+        <view class="discovery-image-wrap">
+          <image :src="item.pic" mode="aspectFit" @error="handleProductImageError(item)" />
+          <text class="discovery-badge">新品</text>
         </view>
-        <text class="title clamp">{{ item.name }}</text>
-        <text class="title2">{{ item.subTitle }}</text>
-        <view class="price-box">
-          <text class="price">{{ item.price }}</text>
-          <text>已售 {{ item.sale }}</text>
+        <text class="discovery-card-title">{{ item.name }}</text>
+        <text class="discovery-card-subtitle">{{ item.subTitle || '品质新品，限时上架' }}</text>
+        <view class="discovery-card-meta">
+          <text class="discovery-price">¥{{ formatPrice(item.price) }}</text>
+          <text>已售 {{ item.sale || 0 }}</text>
         </view>
       </view>
     </view>
-    <!-- 加载状态 -->
-    <view v-if="loadingType === 'more'" class="load-more">上拉加载更多</view>
-    <view v-else-if="loadingType === 'loading'" class="load-more">加载中...</view>
-    <view v-else class="load-more">没有更多了</view>
+
+    <view class="discovery-loading">
+      <button v-if="loadingType === 'more'" class="discovery-load-button" @click="loadData">加载更多</button>
+      <text v-else-if="loadingType === 'loading'">正在加载...</text>
+      <text v-else>已展示全部新品</text>
+    </view>
   </view>
 </template>
 
@@ -34,190 +49,88 @@
 import { ref } from 'vue'
 import { onLoad, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app'
 import { getNewProductListAPI } from '@/apis/home'
+import { PRODUCT_IMAGE_FALLBACK } from '@/utils/image-fallback'
 import type { PmsProduct } from '@/types/product'
 import type { PageParam } from '@/types/common'
 
-// ===== 页面数据 =====
-// 加载更多状态
 const loadingType = ref<'more' | 'loading' | 'nomore'>('more')
-// 新鲜商品列表
 const productList = ref<PmsProduct[]>([])
-// 分页请求参数
-const searchParam = ref<PageParam>({
-  pageNum: 1,
-  pageSize: 6,
-})
+const searchParam = ref<PageParam>({ pageNum: 1, pageSize: 12 })
 
-// ===== loadData =====
-// 加载商品列表，带下拉刷新和上滑加载
 const loadData = async (type: 'refresh' | 'add' = 'add') => {
-  // 没有更多直接返回
-  if (type === 'add') {
-    if (loadingType.value === 'nomore') {
-      return
-    }
-    loadingType.value = 'loading'
-  } else {
-    loadingType.value = 'more'
-  }
-
-  // 下拉刷新时重置
+  if (loadingType.value === 'loading' || (type === 'add' && loadingType.value === 'nomore')) return
   if (type === 'refresh') {
     searchParam.value.pageNum = 1
     productList.value = []
   }
-
+  loadingType.value = 'loading'
   try {
-    const res = await getNewProductListAPI(searchParam.value)
-    const productListData = res.data
-
-    if (productListData.length === 0) {
-      // 没有更多了
-      loadingType.value = 'nomore'
-      searchParam.value.pageNum = Math.max(1, searchParam.value.pageNum - 1)
-    } else {
-      if (productListData.length < searchParam.value.pageSize) {
-        loadingType.value = 'nomore'
-        searchParam.value.pageNum = Math.max(1, searchParam.value.pageNum - 1)
-      } else {
-        loadingType.value = 'more'
-      }
-      productList.value = productList.value.concat(productListData)
+    const response = await getNewProductListAPI(searchParam.value)
+    const items = response.data
+    productList.value = type === 'refresh' ? items : productList.value.concat(items)
+    if (items.length < searchParam.value.pageSize) loadingType.value = 'nomore'
+    else {
+      searchParam.value.pageNum++
+      loadingType.value = 'more'
     }
-
-    // 下拉刷新完成后停止
-    if (type === 'refresh') {
-      uni.stopPullDownRefresh()
-    }
-  } catch (e) {
-    console.error('加载新鲜商品失败', e)
-    if (type === 'refresh') {
-      uni.stopPullDownRefresh()
-    }
+  } catch (error) {
+    console.error('加载新品失败', error)
+    loadingType.value = productList.value.length ? 'more' : 'nomore'
+  } finally {
+    if (type === 'refresh') uni.stopPullDownRefresh()
   }
 }
 
-// ===== onLoad =====
-// 页面加载时执行
-onLoad(() => {
-  loadData()
-})
-
-// ===== onPullDownRefresh =====
-// 下拉刷新
-onPullDownRefresh(() => {
-  loadData('refresh')
-})
-
-// ===== onReachBottom =====
-// 上拉加载更多
-onReachBottom(() => {
-  searchParam.value.pageNum++
-  loadData()
-})
-
-// ===== 事件处理方法 =====
-// 跳转商品详情页
-const handleNavToDetail = (item: PmsProduct) => {
-  uni.navigateTo({
-    url: `/pages/product/product?id=${item.id}`,
-  })
+const formatPrice = (price: number) => Number(price || 0).toFixed(0)
+const handleNavToDetail = (item: PmsProduct) => uni.navigateTo({ url: `/pages/product/product?id=${item.id}` })
+const handleProductImageError = (item: PmsProduct) => {
+  item.pic = PRODUCT_IMAGE_FALLBACK
 }
+
+onLoad(() => loadData())
+onPullDownRefresh(() => loadData('refresh'))
+onReachBottom(() => loadData())
 </script>
 
 <style lang="scss" scoped>
-page,
-.content {
-  background: $page-color-base;
+.desktop-discovery-page { min-height: 100vh; padding-bottom: 48px; background: #f5f5f5; }
+.discovery-banner { position: relative; height: 168px; overflow: hidden; background: #d52b31; }
+.discovery-banner-image { width: 100%; height: 100%; }
+.discovery-banner::after { position: absolute; inset: 0; content: ''; background: linear-gradient(90deg, rgba(25, 25, 25, .74), rgba(25, 25, 25, .08) 66%); }
+.discovery-banner-copy { position: absolute; z-index: 1; top: 50%; left: 24px; display: grid; gap: 7px; color: #fff; transform: translateY(-50%); }
+.discovery-kicker { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; }
+.discovery-title { font-size: 28px; font-weight: 800; }
+.discovery-subtitle { font-size: 13px; }
+.discovery-heading { display: flex; align-items: end; justify-content: space-between; padding: 22px 16px 13px; }
+.discovery-heading > view { display: grid; gap: 5px; }
+.discovery-heading-label, .discovery-count { color: #888; font-size: 12px; }
+.discovery-heading-title { color: #222; font-size: 21px; font-weight: 800; }
+.discovery-product-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; padding: 1px; background: #e5e5e5; }
+.discovery-product-card { min-width: 0; padding: 13px; background: #fff; cursor: pointer; }
+.discovery-image-wrap { position: relative; aspect-ratio: 1 / 1; overflow: hidden; background: #f8f8f8; }
+.discovery-image-wrap image { width: 100%; height: 100%; }
+.discovery-badge { position: absolute; top: 8px; left: 8px; padding: 3px 7px; color: #fff; background: #e1251b; font-size: 10px; }
+.discovery-card-title, .discovery-card-subtitle { display: block; overflow: hidden; }
+.discovery-card-title { margin-top: 11px; color: #222; font-size: 14px; font-weight: 600; line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
+.discovery-card-subtitle { height: 36px; margin-top: 3px; color: #888; font-size: 11px; line-height: 18px; }
+.discovery-card-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; color: #999; font-size: 10px; }
+.discovery-price { color: #e1251b; font-size: 18px; font-weight: 800; }
+.discovery-loading { display: flex; justify-content: center; padding: 24px; color: #888; font-size: 13px; }
+.discovery-load-button { width: 140px; height: 38px; border: 1px solid #ddd; border-radius: 2px; color: #444; background: #fff; font-size: 13px; line-height: 36px; }
+
+@media screen and (min-width: 768px) {
+  .desktop-discovery-page { width: min(1200px, calc(100% - 48px)); margin: 22px auto 70px; padding-bottom: 0; }
+  .discovery-banner { height: 220px; }
+  .discovery-banner-copy { left: 54px; gap: 9px; }
+  .discovery-title { font-size: 38px; }
+  .discovery-subtitle { font-size: 15px; }
+  .discovery-heading { padding: 26px 4px 15px; }
+  .discovery-product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid #e5e5e5; }
+  .discovery-product-card { padding: 17px; transition: box-shadow 160ms ease; }
+  .discovery-product-card:hover { position: relative; z-index: 1; box-shadow: 0 0 0 1px #e1251b inset; }
 }
 
-.banner-image {
-  width: 100%;
-}
-
-.section-tit {
-  font-size: $font-base + 2rpx;
-  color: $font-color-dark;
-  background: #fff;
-  margin-top: 16rpx;
-  text-align: center;
-  padding-top: 20rpx;
-  padding-bottom: 20rpx;
-}
-
-/* 商品列表 */
-.goods-list {
-  display: flex;
-  flex-wrap: wrap;
-  padding: 0 30rpx;
-  background: #fff;
-
-  .goods-item {
-    display: flex;
-    flex-direction: column;
-    width: 48%;
-    padding-bottom: 40rpx;
-
-    &:nth-child(2n + 1) {
-      margin-right: 4%;
-    }
-  }
-
-  .image-wrapper {
-    width: 100%;
-    height: 330rpx;
-    border-radius: 3px;
-    overflow: hidden;
-    background-color: #fff;
-
-    image {
-      width: 100%;
-      height: 100%;
-      opacity: 1;
-    }
-  }
-
-  .title {
-    font-size: $font-lg;
-    color: $font-color-dark;
-    line-height: 80rpx;
-  }
-
-  .title2 {
-    font-size: $font-sm;
-    color: $font-color-light;
-    line-height: 40rpx;
-    height: 80rpx;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    display: block;
-  }
-
-  .price-box {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-right: 10rpx;
-    font-size: 24rpx;
-    color: $font-color-light;
-  }
-
-  .price {
-    font-size: $font-lg;
-    color: $uni-color-primary;
-    line-height: 1;
-
-    &:before {
-      content: '￥';
-      font-size: 26rpx;
-    }
-  }
-}
-
-.load-more {
-  text-align: center;
-  padding: 20rpx;
-  font-size: 28rpx;
-  color: $font-color-light;
+@media screen and (min-width: 1280px) {
+  .discovery-product-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 </style>

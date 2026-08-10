@@ -47,6 +47,7 @@
         <mysql-connector.version>9.3.0</mysql-connector.version>
         <spring-data-commons.version>3.5.11</spring-data-commons.version>
         <aliyun-oss.version>3.18.5</aliyun-oss.version>
+        <aliyun-sms.version>4.6.0</aliyun-sms.version>
         <alipay-sdk.version>4.40.630.ALL</alipay-sdk.version>
         <logstash-logback.version>8.0</logstash-logback.version>
         <minio.version>8.6.0</minio.version>
@@ -183,6 +184,11 @@
                 <groupId>com.aliyun.oss</groupId>
                 <artifactId>aliyun-sdk-oss</artifactId>
                 <version>${aliyun-oss.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.aliyun</groupId>
+                <artifactId>dysmsapi20170525</artifactId>
+                <version>${aliyun-sms.version}</version>
             </dependency>
             <!--集成logstash-->
             <dependency>

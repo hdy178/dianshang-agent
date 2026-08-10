@@ -46,4 +46,18 @@ describe('App authentication boundary', () => {
     expect(wrapper.find('[data-test="workbench"]').exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'MemberLogin' }).exists()).toBe(false)
   })
+
+  it('returns to member login when the reused storefront session has expired', async () => {
+    localStorage.setItem('token', 'Bearer expired-storefront-session')
+    const wrapper = mount(App, {
+      props: { runtimeValue: 'prod' },
+      global: { stubs: { AgentWorkbench: { template: '<div data-test="workbench" />' } } },
+    })
+
+    window.dispatchEvent(new CustomEvent('mall:agent:authentication-required'))
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.findComponent({ name: 'MemberLogin' }).exists()).toBe(true)
+    expect(wrapper.find('[data-test="workbench"]').exists()).toBe(false)
+  })
 })

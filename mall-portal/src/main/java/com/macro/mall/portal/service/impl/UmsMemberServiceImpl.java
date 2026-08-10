@@ -9,7 +9,7 @@ import com.macro.mall.model.UmsMemberExample;
 import com.macro.mall.model.UmsMemberLevel;
 import com.macro.mall.model.UmsMemberLevelExample;
 import com.macro.mall.portal.domain.MemberDetails;
-import com.macro.mall.portal.provider.SandboxSmsProvider;
+import com.macro.mall.portal.provider.SmsProvider;
 import com.macro.mall.portal.service.UmsMemberCacheService;
 import com.macro.mall.portal.service.UmsMemberService;
 import com.macro.mall.security.util.JwtTokenUtil;
@@ -52,7 +52,7 @@ public class UmsMemberServiceImpl implements UmsMemberService {
     @Autowired
     private UmsMemberCacheService memberCacheService;
     @Autowired
-    private SandboxSmsProvider smsProvider;
+    private SmsProvider smsProvider;
     @Value("${redis.key.authCode}")
     private String REDIS_KEY_PREFIX_AUTH_CODE;
     @Value("${redis.expire.authCode}")
@@ -121,8 +121,12 @@ public class UmsMemberServiceImpl implements UmsMemberService {
             sb.append(AUTH_CODE_RANDOM.nextInt(10));
         }
         String code = sb.toString();
-        memberCacheService.setAuthCode(telephone, code);
+        return deliverAuthCode(telephone, code);
+    }
+
+    String deliverAuthCode(String telephone, String code) {
         var delivery = smsProvider.sendVerificationCode(telephone, code, "REGISTER");
+        memberCacheService.setAuthCode(telephone, code);
         return delivery.clientCode() == null ? "SENT" : delivery.clientCode();
     }
 

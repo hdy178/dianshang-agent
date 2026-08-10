@@ -4,6 +4,7 @@ import type { ProductCard, ProductComparison as ProductComparisonDto } from '../
 import type { ConversationMessage } from '../../stores/conversation'
 import ProductCardGrid from '../artifacts/ProductCardGrid.vue'
 import ProductComparison from '../artifacts/ProductComparison.vue'
+import { formatAgentContent } from './format-agent-content'
 
 const props = withDefaults(defineProps<{
   messages: ConversationMessage[], assistantDraft: string, busy: boolean,
@@ -15,13 +16,17 @@ const viewport = ref<HTMLElement | null>(null)
 const nearBottom = ref(true)
 const hasNewBelow = ref(false)
 
+function formatted(content: string) {
+  return formatAgentContent(content)
+}
+
 const safeErrorGuidance = computed(() => {
   const code = props.errorCode
   if (code === 'RECOVERY_RESTART_REQUIRED') return '无法恢复本次响应，请重新发送请求。'
   if (code === 'RECOVERY_RATE_LIMITED') return '恢复请求过于频繁，请稍后重试。'
   if (code === 'RATE_LIMITED') return '请求过于频繁，请稍后重试。'
   if (code?.startsWith('RECOVERY_')) return '响应恢复失败，请重新发送请求。'
-  if (code && (/^SSE_/u.test(code) || /(PROTOCOL|EVENT|FRAME|CONTENT_TYPE|UTF8|BUFFER|JSON)/u.test(code))) {
+  if (code && (/^SSE_/u.test(code) || /(PROTOCOL|EVENT|FRAME|CONTENT_TYPE|UTF8|BUFFER|JSON|REST_RESPONSE)/u.test(code))) {
     return '响应数据异常，请重新发送请求。'
   }
   if (code === 'NETWORK_ERROR') return '消息发送失败，请检查网络后重试。'
@@ -61,11 +66,49 @@ watch(() => [props.messages.length, props.assistantDraft], async () => {
       </div>
       <article v-for="message in messages" :key="message.id" class="message" :class="`message-${message.role.toLowerCase()}`" :data-role="message.role">
         <div class="message-author">{{ message.role === 'USER' ? '你' : 'Mall Intelligence' }}</div>
-        <p>{{ message.content }}</p>
+        <template v-if="message.role === 'ASSISTANT' && !products.length && formatted(message.content).table.length">
+          <div class="message-content">
+            <p v-for="paragraph in formatted(message.content).intro" :key="paragraph" class="message-paragraph">{{ paragraph }}</p>
+            <div class="agent-inline-products" data-testid="inline-product-list">
+              <article v-for="(row, index) in formatted(message.content).table" :key="`${row.name}-${index}`" class="agent-inline-product">
+                <div class="agent-inline-product-index">{{ String(index + 1).padStart(2, '0') }}</div>
+                <div class="agent-inline-product-main">
+                  <h3>{{ row.name }}</h3>
+                  <p v-if="row.detail" class="agent-inline-product-detail">{{ row.detail }}</p>
+                  <div class="agent-inline-product-meta">
+                    <strong>{{ row.price || '价格待确认' }}</strong>
+                    <span>{{ row.stock || '库存待确认' }}</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+            <p v-for="paragraph in formatted(message.content).outro" :key="paragraph" class="message-paragraph">{{ paragraph }}</p>
+          </div>
+        </template>
+        <p v-else>{{ message.content }}</p>
       </article>
       <article v-if="assistantDraft && (busy || interrupted || errorCode)" class="message message-assistant is-streaming" aria-live="polite" aria-atomic="false">
         <div class="message-author">Mall Intelligence <span v-if="busy" class="stream-dot">生成中</span></div>
-        <p>{{ assistantDraft }}</p>
+        <template v-if="!products.length && formatted(assistantDraft).table.length">
+          <div class="message-content">
+            <p v-for="paragraph in formatted(assistantDraft).intro" :key="paragraph" class="message-paragraph">{{ paragraph }}</p>
+            <div class="agent-inline-products">
+              <article v-for="(row, index) in formatted(assistantDraft).table" :key="`${row.name}-${index}`" class="agent-inline-product">
+                <div class="agent-inline-product-index">{{ String(index + 1).padStart(2, '0') }}</div>
+                <div class="agent-inline-product-main">
+                  <h3>{{ row.name }}</h3>
+                  <p v-if="row.detail" class="agent-inline-product-detail">{{ row.detail }}</p>
+                  <div class="agent-inline-product-meta">
+                    <strong>{{ row.price || '价格待确认' }}</strong>
+                    <span>{{ row.stock || '库存待确认' }}</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+            <p v-for="paragraph in formatted(assistantDraft).outro" :key="paragraph" class="message-paragraph">{{ paragraph }}</p>
+          </div>
+        </template>
+        <p v-else>{{ assistantDraft }}</p>
       </article>
       <div v-if="products.length || comparison" class="conversation-artifacts" aria-label="结构化商品结果">
         <ProductCardGrid v-if="products.length" :products="products" />

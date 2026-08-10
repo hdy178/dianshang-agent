@@ -1,150 +1,100 @@
 <template>
-  <view>
-    <!-- 地址 -->
-    <navigator url="/pages/address/address?source=1" class="address-section">
-      <view class="order-content">
-        <text class="yticon icon-shouhuodizhi"></text>
-        <view class="cen">
-          <view class="top">
-            <text class="name">{{ currentAddress.name }}</text>
-            <text class="mobile">{{ currentAddress.phoneNumber }}</text>
-          </view>
-          <text class="address">
-            {{ currentAddress.province }} {{ currentAddress.city }} {{ currentAddress.region }}
-            {{ currentAddress.detailAddress }}
-          </text>
+  <view class="checkout-page">
+    <view class="checkout-breadcrumb">首页 / 购物车 / <strong>确认订单</strong></view>
+    <view class="checkout-heading">
+      <view><text class="checkout-title">确认订单</text><text class="checkout-subtitle">核对收货信息与商品明细后提交</text></view>
+      <view class="checkout-steps" aria-label="结算进度"><text class="done">1 购物车</text><text class="active">2 确认订单</text><text>3 支付完成</text></view>
+    </view>
+
+    <view v-if="loading" class="checkout-state" data-testid="checkout-loading">
+      <text class="state-title">正在生成订单确认单</text><text>正在核对库存、优惠与配送信息...</text>
+    </view>
+
+    <view v-else-if="loadError" class="checkout-state checkout-error" data-testid="checkout-error">
+      <text class="state-title">订单暂时无法确认</text>
+      <text>{{ loadError }}</text>
+      <view class="state-actions">
+        <button class="secondary-button" @click="goToCart">返回购物车处理</button>
+        <button class="primary-button" @click="loadData">重新加载</button>
+      </view>
+      <button data-testid="submit-order" class="submit-order error-submit" role="button" disabled aria-disabled="true">提交订单</button>
+    </view>
+
+    <template v-else>
+      <section class="checkout-section address-panel">
+        <view class="section-header"><text>收货信息</text><button @click="chooseAddress">管理收货地址</button></view>
+        <view v-if="hasAddress" class="selected-address" data-testid="selected-address" @click="chooseAddress">
+          <text class="address-tag">寄送至</text>
+          <view><strong>{{ currentAddress.name }}　{{ currentAddress.phoneNumber }}</strong><text>{{ addressText }}</text></view>
+          <text class="default-tag" v-if="currentAddress.defaultStatus === 1">默认地址</text>
         </view>
-        <text class="yticon icon-you"></text>
-      </view>
-
-      <image
-        class="a-bg"
-        src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAu4AAAAFCAYAAAAaAWmiAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAyJpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuMy1jMDExIDY2LjE0NTY2MSwgMjAxMi8wMi8wNi0xNDo1NjoyNyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RSZWY9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZVJlZiMiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENTNiAoV2luZG93cykiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6Rjk3RjkzMjM2NzMxMTFFOUI4RkU4OEZGMDcxQzgzOEYiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6Rjk3RjkzMjQ2NzMxMTFFOUI4RkU4OEZGMDcxQzgzOEYiPiA8eG1wTU06RGVyaXZlZEZyb20gc3RSZWY6aW5zdGFuY2VJRD0ieG1wLmlpZDpGOTdGOTMyMTY3MzExMUU5QjhGRTg4RkYwNzFDODM4RiIgc3RSZWY6ZG9jdW1lbnRJRD0ieG1wLmRpZDpGOTdGOTMyMjY3MzExMUU5QjhGRTg4RkYwNzFDODM4RiIvPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/PrEOZlQAAAiuSURBVHjazJp7bFvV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"
-      ></image>
-    </navigator>
-
-    <view class="goods-section">
-      <view class="g-header b-b">
-        <text class="name">商品信息</text>
-      </view>
-      <!-- 商品列表 -->
-      <view class="g-item" v-for="item in cartPromotionItemList" :key="item.id">
-        <image :src="item.productPic"></image>
-        <view class="right">
-          <text class="title clamp">{{ item.productName }}</text>
-          <text class="spec">{{ formatProductAttr(item.productAttr) }}</text>
-          <text class="promotion clamp">{{ item.promotionMessage }}</text>
-          <view class="price-box">
-            <text class="price">￥{{ item.price }}</text>
-            <text class="number">x {{ item.quantity }}</text>
-          </view>
+        <view v-else class="missing-address" data-testid="missing-address" @click="chooseAddress">
+          <strong>请先添加收货地址</strong><text>订单提交前必须确认收件人、手机号和详细地址</text>
         </view>
-      </view>
-    </view>
+      </section>
 
-    <!-- 优惠明细 -->
-    <view class="yt-list">
-      <view class="yt-list-cell b-b" @click="handleToggleMask('show')">
-        <view class="cell-icon">券</view>
-        <text class="cell-tit clamp">优惠券</text>
-        <text class="cell-tip active">选择优惠券</text>
-        <text class="cell-more wanjia wanjia-gengduo-d"></text>
-      </view>
-      <view class="yt-list-cell b-b">
-        <view class="cell-icon hb">积</view>
-        <text class="cell-tit clamp">积分抵扣</text>
-        <input
-          class="integration"
-          type="number"
-          v-model="useIntegration"
-          placeholder="使用积分数量"
-          placeholder-class="placeholder"
-          @input="handleIntegrationInput"
-        />
-      </view>
-    </view>
-
-    <!-- 金额明细 -->
-    <view class="yt-list">
-      <view class="yt-list-cell b-b">
-        <text class="cell-tit clamp">商品合计</text>
-        <text class="cell-tip">￥{{ calcAmount.totalAmount }}</text>
-      </view>
-      <view class="yt-list-cell b-b">
-        <text class="cell-tit clamp">运费</text>
-        <text class="cell-tip">￥{{ calcAmount.freightAmount }}</text>
-      </view>
-      <view class="yt-list-cell b-b">
-        <text class="cell-tit clamp">活动优惠</text>
-        <text class="cell-tip red">-￥{{ calcAmount.promotionAmount }}</text>
-      </view>
-      <view class="yt-list-cell b-b">
-        <text class="cell-tit clamp">优惠券</text>
-        <text class="cell-tip red" v-if="currCoupon != null">-￥{{ currCoupon.amount }}</text>
-        <text class="cell-tip red" v-else>-￥0</text>
-      </view>
-      <view class="yt-list-cell b-b">
-        <text class="cell-tit clamp">积分抵扣</text>
-        <text class="cell-tip red">-￥{{ calcIntegrationAmount(useIntegration) }}</text>
-      </view>
-      <view class="yt-list-cell desc-cell">
-        <text class="cell-tit clamp">备注</text>
-        <input
-          class="desc"
-          type="text"
-          v-model="desc"
-          placeholder="请填写备注信息"
-          placeholder-class="placeholder"
-        />
-      </view>
-    </view>
-
-    <!-- 底部 -->
-    <view class="footer">
-      <view class="price-content">
-        <text>实付款</text>
-        <text class="price-tip">￥</text>
-        <text class="price">{{ calcAmount.payAmount }}</text>
-      </view>
-      <text class="submit" @click="handleSubmit">提交订单</text>
-    </view>
-
-    <!-- 优惠券面板 -->
-    <view
-      class="mask"
-      :class="maskState === 0 ? 'none' : maskState === 1 ? 'show' : ''"
-      @click="handleToggleMask"
-    >
-      <view class="mask-content" @click.stop.prevent="stopPrevent">
-        <!-- 优惠券页面 -->
-        <view
-          class="coupon-item"
-          v-for="(item, index) in couponList"
-          :key="index"
-          @click="handleSelectCoupon(item)"
-        >
-          <view class="con">
-            <view class="left">
-              <text class="title">{{ item.name }}</text>
-              <text class="time">有效期至{{ formatDateTime(item.endTime) }}</text>
-            </view>
-            <view class="right">
-              <text class="price">{{ item.amount }}</text>
-              <text>满{{ item.minPoint }}可用</text>
-            </view>
-
-            <view class="circle l"></view>
-            <view class="circle r"></view>
+      <section class="checkout-section goods-panel">
+        <view class="section-header"><text>商品信息</text><small>共 {{ itemQuantity }} 件</small></view>
+        <view class="goods-table-head"><text>商品</text><text>单价</text><text>数量</text><text>小计</text></view>
+        <view v-for="item in cartPromotionItemList" :key="item.id" class="checkout-item">
+          <view class="item-product">
+            <image :src="item.productPic || '/static/errorImage.jpg'" mode="aspectFit" />
+            <view><strong>{{ item.productName }}</strong><text>{{ formatProductAttr(item.productAttr) || item.productSubTitle }}</text><small>{{ item.promotionMessage || '标准配送服务' }}</small></view>
           </view>
-          <text class="tips">{{ formatCouponUseType(item.useType) }}</text>
+          <text>¥{{ money(item.price) }}</text><text>× {{ item.quantity }}</text><strong>¥{{ money(item.price * item.quantity) }}</strong>
         </view>
+      </section>
+
+      <view class="checkout-layout">
+        <main class="checkout-main">
+          <section class="checkout-section benefit-panel">
+            <view class="section-header"><text>优惠与抵扣</text></view>
+            <button class="benefit-row" @click="handleToggleMask('show')">
+              <span class="benefit-icon coupon-icon">券</span><span><strong>优惠券</strong><small>{{ currCoupon ? currCoupon.name : `${couponList.length} 张可用` }}</small></span><b>{{ currCoupon ? `-¥${money(currCoupon.amount)}` : '选择优惠券' }}</b>
+            </button>
+            <label class="benefit-row">
+              <span class="benefit-icon point-icon">积</span><span><strong>积分抵扣</strong><small>当前可用 {{ memberIntegration }} 积分</small></span>
+              <input v-model.number="useIntegration" type="number" min="0" :max="memberIntegration" @input="handleIntegrationInput" />
+            </label>
+          </section>
+
+          <section class="checkout-section note-panel">
+            <view class="section-header"><text>订单备注</text></view>
+            <textarea v-model="desc" :maxlength="200" placeholder="选填，请与商家协商一致" />
+          </section>
+        </main>
+
+        <aside class="order-summary" aria-label="订单金额汇总">
+          <h2>金额明细</h2>
+          <view><text>商品合计</text><span>¥{{ money(amounts.total) }}</span></view>
+          <view><text>运费</text><span>¥{{ money(amounts.freight) }}</span></view>
+          <view><text>活动优惠</text><span class="discount">-¥{{ money(amounts.promotion) }}</span></view>
+          <view><text>优惠券</text><span class="discount">-¥{{ money(amounts.coupon) }}</span></view>
+          <view><text>积分抵扣</text><span class="discount">-¥{{ money(amounts.integration) }}</span></view>
+          <view class="payable"><text>应付金额</text><strong>¥{{ money(amounts.payable) }}</strong></view>
+          <p v-if="!hasAddress">提交前请添加收货地址</p>
+          <button data-testid="submit-order" class="submit-order" role="button" :disabled="!canSubmit || submitting" :aria-disabled="!canSubmit || submitting" @click="handleSubmit">
+            {{ submitting ? '正在提交...' : '提交订单' }}
+          </button>
+        </aside>
       </view>
+    </template>
+
+    <view v-if="couponPanelOpen" class="coupon-backdrop" @click="handleToggleMask()">
+      <aside class="coupon-drawer" role="dialog" aria-modal="true" aria-label="选择优惠券" @click.stop>
+        <view class="coupon-heading"><strong>选择优惠券</strong><button aria-label="关闭" @click="handleToggleMask()">×</button></view>
+        <button class="coupon-option" :class="{ selected: currCoupon === null }" @click="handleSelectCoupon(null)"><span>不使用优惠券</span><strong>¥0.00</strong></button>
+        <button v-for="item in couponList" :key="item.id" class="coupon-option" :class="{ selected: currCoupon?.id === item.id }" @click="handleSelectCoupon(item)">
+          <span><strong>{{ item.name }}</strong><small>有效期至 {{ formatDateTime(item.endTime) }}</small></span><b>-¥{{ money(item.amount) }}</b>
+        </button>
+        <view v-if="couponList.length === 0" class="coupon-empty">暂无可用优惠券</view>
+      </aside>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { generateConfirmOrderAPI, generateOrderAPI } from '@/apis/order'
 import { formatDate } from '@/utils/date'
@@ -152,685 +102,159 @@ import type { CartPromotionItem, CalcAmount, UmsIntegrationConsumeSetting } from
 import type { SmsCoupon } from '@/types/coupon'
 import type { MemberReceiveAddress } from '@/types/address'
 
-// ===== 页面数据 =====
-// 优惠券面板显示状态
-const maskState = ref(0)
-// 备注
+const loading = ref(true)
+const submitting = ref(false)
+const loadError = ref('')
+const couponPanelOpen = ref(false)
 const desc = ref('')
-// 优惠券列表
 const couponList = ref<SmsCoupon[]>([])
-// 收货地址列表
 const memberReceiveAddressList = ref<MemberReceiveAddress[]>([])
-// 当前收货地址
 const currentAddress = ref<MemberReceiveAddress>({} as MemberReceiveAddress)
-// 购物车促销商品列表
 const cartPromotionItemList = ref<CartPromotionItem[]>([])
-// 计算金额
-const calcAmount = ref<CalcAmount>({} as CalcAmount)
-// 当前选中的优惠券
+const calcAmount = ref<CalcAmount>({ totalAmount: 0, freightAmount: 0, promotionAmount: 0, payAmount: 0 })
 const currCoupon = ref<SmsCoupon | null>(null)
-// 使用积分数量
 const useIntegration = ref(0)
-// 积分消费设置
-const integrationConsumeSetting = ref<UmsIntegrationConsumeSetting>(
-  {} as UmsIntegrationConsumeSetting,
-)
-// 会员积分
+const integrationConsumeSetting = ref<UmsIntegrationConsumeSetting>({ id: 0, couponStatus: 0, deductionPerAmount: 0, maxPercentPerOrder: 0, useUnit: 0 })
 const memberIntegration = ref(0)
-// 购物车ID列表
 const cartIds = ref<number[]>([])
+const addressSelectedFromPage = ref(false)
 
-// ===== 加载数据 =====
-// 生成确认单信息
-const loadData = async () => {
+const finite = (value: unknown) => {
+  const number = Number(value)
+  return Number.isFinite(number) ? Math.max(0, number) : 0
+}
+const money = (value: unknown) => finite(value).toFixed(2)
+const itemQuantity = computed(() => cartPromotionItemList.value.reduce((sum, item) => sum + finite(item.quantity), 0))
+const hasAddress = computed(() => {
+  const id = Number(currentAddress.value?.id)
+  return Number.isSafeInteger(id) && id > 0
+})
+const addressText = computed(() => [currentAddress.value.province, currentAddress.value.city, currentAddress.value.region, currentAddress.value.detailAddress].filter(Boolean).join(' '))
+const integrationDiscount = computed(() => {
+  const deduction = finite(integrationConsumeSetting.value?.deductionPerAmount)
+  return deduction > 0 && integrationConsumeSetting.value?.couponStatus !== 0 ? finite(useIntegration.value) / deduction : 0
+})
+const amounts = computed(() => {
+  const total = finite(calcAmount.value.totalAmount)
+  const freight = finite(calcAmount.value.freightAmount)
+  const promotion = finite(calcAmount.value.promotionAmount)
+  const coupon = finite(currCoupon.value?.amount)
+  const integration = integrationDiscount.value
+  return { total, freight, promotion, coupon, integration, payable: Math.max(0, total + freight - promotion - coupon - integration) }
+})
+const canSubmit = computed(() => !loading.value && !loadError.value && hasAddress.value && cartPromotionItemList.value.length > 0 && cartIds.value.length > 0)
+
+function responseMessage(error: unknown) {
+  const message = (error as { data?: { message?: unknown } })?.data?.message
+  return typeof message === 'string' && message.trim() ? message.trim() : '订单服务暂时不可用，请返回购物车检查商品后重试'
+}
+
+async function loadData() {
+  if (cartIds.value.length === 0) {
+    loading.value = false
+    loadError.value = '未选择需要结算的商品，请返回购物车重新选择'
+    return
+  }
+  loading.value = true
+  loadError.value = ''
   try {
-    const res = await generateConfirmOrderAPI(cartIds.value)
-    const data = res.data
+    const { data } = await generateConfirmOrderAPI(cartIds.value)
+    const items = Array.isArray(data?.cartPromotionItemList) ? data.cartPromotionItemList : []
+    if (items.length === 0) throw { data: { message: '所选商品已失效或不属于当前账号，请返回购物车重新选择' } }
     memberReceiveAddressList.value = data.memberReceiveAddressList || []
     currentAddress.value = getDefaultAddress()
-    cartPromotionItemList.value = data.cartPromotionItemList || []
-    couponList.value = []
-    for (const item of data.couponHistoryDetailList || []) {
-      couponList.value.push(item.coupon)
-    }
-    calcAmount.value = data.calcAmount
-    integrationConsumeSetting.value = data.integrationConsumeSetting
-    memberIntegration.value = data.memberIntegration
-  } catch (e) {
-    console.error('加载确认单失败', e)
+    cartPromotionItemList.value = items
+    couponList.value = (data.couponHistoryDetailList || []).map(item => item.coupon).filter(Boolean)
+    calcAmount.value = data.calcAmount || { totalAmount: 0, freightAmount: 0, promotionAmount: 0, payAmount: 0 }
+    integrationConsumeSetting.value = data.integrationConsumeSetting || integrationConsumeSetting.value
+    memberIntegration.value = finite(data.memberIntegration)
+  } catch (error) {
+    cartPromotionItemList.value = []
+    calcAmount.value = { totalAmount: 0, freightAmount: 0, promotionAmount: 0, payAmount: 0 }
+    loadError.value = responseMessage(error)
+  } finally {
+    loading.value = false
   }
 }
 
-// 设置当前地址（供 address.vue 调用）
-const setCurrentAddress = (address: MemberReceiveAddress) => {
+function setCurrentAddress(address: MemberReceiveAddress) {
   currentAddress.value = address
-  // 标记地址是从地址页选择的，防止 onShow 覆盖
   addressSelectedFromPage.value = true
 }
 
-// 地址是否从地址选择页选中（防止 onShow 覆盖）
-const addressSelectedFromPage = ref(false)
-
-// 页面显示时刷新数据（从地址页面返回时触发）
 onShow(() => {
-  if (addressSelectedFromPage.value) {
-    // 从地址页选择了地址，不覆盖
-    addressSelectedFromPage.value = false
-    return
-  }
-  if (memberReceiveAddressList.value.length > 0) {
-    currentAddress.value = getDefaultAddress()
-  }
+  if (addressSelectedFromPage.value) addressSelectedFromPage.value = false
+  else if (memberReceiveAddressList.value.length > 0) currentAddress.value = getDefaultAddress()
 })
+defineExpose({ setCurrentAddress })
 
-defineExpose({
-  setCurrentAddress,
-})
-
-// 页面加载时执行
 onLoad((option) => {
-  if (option?.cartIds) {
-    cartIds.value = JSON.parse(option.cartIds)
-    loadData()
-  }
+  try {
+    const parsed = option?.cartIds ? JSON.parse(option.cartIds) : []
+    cartIds.value = Array.isArray(parsed) ? [...new Set(parsed.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))] : []
+  } catch { cartIds.value = [] }
+  void loadData()
 })
 
-// ===== 事件处理方法 =====
-// 显示/隐藏优惠券面板
-const handleToggleMask = (type?: string) => {
-  const timer = type === 'show' ? 10 : 300
-  const state = type === 'show' ? 1 : 0
-  maskState.value = 2
-  setTimeout(() => {
-    maskState.value = state
-  }, timer)
-}
+const chooseAddress = () => uni.navigateTo({ url: '/pages/address/address?source=1' })
+const goToCart = () => uni.switchTab({ url: '/pages/cart/cart' })
+const handleToggleMask = (type?: string) => { couponPanelOpen.value = type === 'show' ? true : false }
+const handleSelectCoupon = (coupon: SmsCoupon | null) => { currCoupon.value = coupon; couponPanelOpen.value = false }
 
-// 阻止事件冒泡
-const stopPrevent = () => {}
-
-// 提交订单
-const handleSubmit = async () => {
-  const orderParam = {
-    payType: 0,
-    couponId: undefined as number | undefined,
-    cartIds: cartIds.value.map(Number),
-    memberReceiveAddressId: currentAddress.value?.id as number | undefined,
-    useIntegration: useIntegration.value,
-  }
-  if (currCoupon.value != null) {
-    orderParam.couponId = currCoupon.value.id
-  }
+async function handleSubmit() {
+  if (!canSubmit.value || submitting.value) return
+  submitting.value = true
   try {
-    const res = await generateOrderAPI(orderParam)
-    const orderId = res.data.order.id
+    const result = await generateOrderAPI({
+      payType: 0,
+      ...(currCoupon.value ? { couponId: currCoupon.value.id } : {}),
+      cartIds: cartIds.value,
+      memberReceiveAddressId: currentAddress.value.id,
+      useIntegration: Math.floor(finite(useIntegration.value)),
+    })
+    const orderId = result.data.order.id
     uni.showModal({
-      title: '提示',
-      content: '订单创建成功，是否要立即支付？',
-      confirmText: '去支付',
-      cancelText: '取消',
-      success: function (res) {
-        if (res.confirm) {
-          uni.redirectTo({
-            url: `/pages/money/pay?orderId=${orderId}`,
-          })
-        } else if (res.cancel) {
-          uni.redirectTo({
-            url: '/pages/order/order?state=0',
-          })
-        }
-      },
+      title: '订单创建成功', content: '是否立即前往支付？', confirmText: '去支付', cancelText: '查看订单',
+      success: ({ confirm }) => uni.redirectTo({ url: confirm ? `/pages/money/pay?orderId=${orderId}` : '/pages/order/order?state=0' }),
     })
-  } catch (e) {
-    console.error('提交订单失败', e)
-  }
+  } catch (error) {
+    uni.showToast({ title: responseMessage(error), icon: 'none' })
+  } finally { submitting.value = false }
 }
 
-// 选择优惠券
-const handleSelectCoupon = (coupon: SmsCoupon) => {
-  currCoupon.value = coupon
-  calcPayAmount()
-  handleToggleMask()
+function getDefaultAddress() {
+  return memberReceiveAddressList.value.find(item => item.defaultStatus === 1) || memberReceiveAddressList.value[0] || ({} as MemberReceiveAddress)
 }
 
-// ===== 辅助方法 =====
-// 获取默认收货地址
-const getDefaultAddress = () => {
-  for (const item of memberReceiveAddressList.value) {
-    if (item.defaultStatus === 1) {
-      return item
-    }
-  }
-  if (memberReceiveAddressList.value != null && memberReceiveAddressList.value.length > 0) {
-    return memberReceiveAddressList.value[0]
-  }
-  return {} as MemberReceiveAddress
+function handleIntegrationInput() {
+  useIntegration.value = Math.min(memberIntegration.value, Math.max(0, Math.floor(finite(useIntegration.value))))
 }
 
-// 计算支付金额
-const calcPayAmount = () => {
-  calcAmount.value.payAmount =
-    calcAmount.value.totalAmount - calcAmount.value.promotionAmount - calcAmount.value.freightAmount
-  if (currCoupon.value != null) {
-    calcAmount.value.payAmount = calcAmount.value.payAmount - currCoupon.value.amount
-  }
-  if (useIntegration.value !== 0) {
-    calcAmount.value.payAmount =
-      calcAmount.value.payAmount - calcIntegrationAmount(useIntegration.value)
-  }
-}
-
-// 积分转金额
-const calcIntegrationAmount = (integration: number) => {
-  if (integrationConsumeSetting.value == undefined || integrationConsumeSetting.value == null) {
-    return 0
-  }
-  if (integrationConsumeSetting.value.couponStatus === 0) {
-    return 0
-  }
-  return integration / integrationConsumeSetting.value.deductionPerAmount
-}
-
-// 积分输入处理
-const handleIntegrationInput = (event: any) => {
-  const value = Number(event.detail.value)
-  if (value > memberIntegration.value) {
-    useIntegration.value = memberIntegration.value
-    uni.showToast({
-      title: `您的积分只有${memberIntegration.value}`,
-      duration: 1000,
-    })
-  }
-  calcPayAmount()
-}
-
-// 格式化商品属性
-const formatProductAttr = (jsonAttr: string) => {
+function formatProductAttr(jsonAttr: string) {
   if (!jsonAttr) return ''
-  try {
-    const attrArr = JSON.parse(jsonAttr)
-    let attrStr = ''
-    for (const attr of attrArr) {
-      attrStr += attr.key
-      attrStr += ':'
-      attrStr += attr.value
-      attrStr += ';'
-    }
-    return attrStr
-  } catch {
-    return jsonAttr
-  }
+  try { return (JSON.parse(jsonAttr) as Array<{ key?: string, value?: string }>).map(attr => `${attr.key || ''}：${attr.value || ''}`).join('；') }
+  catch { return jsonAttr }
 }
 
-// 格式化日期时间
-const formatDateTime = (time: string) => {
-  if (time == null || time === '') {
-    return 'N/A'
-  }
+function formatDateTime(time: string) {
   const date = new Date(time)
-  return formatDate(date, 'yyyy-MM-dd hh:mm:ss')
-}
-
-// 格式化优惠券使用类型
-const formatCouponUseType = (useType: number) => {
-  if (useType === 0) {
-    return '全场通用'
-  } else if (useType === 1) {
-    return '指定分类商品可用'
-  } else if (useType === 2) {
-    return '指定商品可用'
-  }
-  return ''
+  return time && !Number.isNaN(date.getTime()) ? formatDate(date, 'yyyy-MM-dd') : 'N/A'
 }
 </script>
 
-<style lang="scss">
-page {
-  background: $page-color-base;
-  padding-bottom: 100rpx;
-}
-</style>
-
-<style lang="scss" scoped>
-.address-section {
-  padding: 30rpx 0;
-  background: #fff;
-  position: relative;
-
-  .order-content {
-    display: flex;
-    align-items: center;
-  }
-
-  .icon-shouhuodizhi {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 90rpx;
-    color: #888;
-    font-size: 44rpx;
-  }
-
-  .cen {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    font-size: 28rpx;
-    color: $font-color-dark;
-  }
-
-  .name {
-    font-size: 34rpx;
-    margin-right: 24rpx;
-  }
-
-  .address {
-    margin-top: 16rpx;
-    margin-right: 20rpx;
-    color: $font-color-light;
-  }
-
-  .icon-you {
-    font-size: 32rpx;
-    color: $font-color-light;
-    margin-right: 30rpx;
-  }
-
-  .a-bg {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    display: block;
-    width: 100%;
-    height: 5rpx;
-  }
-}
-
-.goods-section {
-  margin-top: 16rpx;
-  background: #fff;
-  padding-bottom: 1px;
-
-  .g-header {
-    display: flex;
-    align-items: center;
-    height: 84rpx;
-    padding: 0 30rpx;
-    position: relative;
-  }
-
-  .logo {
-    display: block;
-    width: 50rpx;
-    height: 50rpx;
-    border-radius: 100px;
-  }
-
-  .name {
-    font-size: 30rpx;
-    color: $font-color-base;
-    margin-left: 24rpx;
-  }
-
-  .g-item {
-    display: flex;
-    margin: 20rpx 30rpx;
-
-    image {
-      flex-shrink: 0;
-      display: block;
-      width: 140rpx;
-      height: 140rpx;
-      border-radius: 4rpx;
-    }
-
-    .right {
-      flex: 1;
-      padding-left: 24rpx;
-      overflow: hidden;
-    }
-
-    .title {
-      font-size: 30rpx;
-      color: $font-color-dark;
-    }
-
-    .spec {
-      font-size: 26rpx;
-      color: $font-color-light;
-    }
-
-    .promotion {
-      font-size: 24rpx;
-      color: $base-color;
-    }
-
-    .price-box {
-      display: flex;
-      align-items: center;
-      font-size: 32rpx;
-      color: $font-color-dark;
-      padding-top: 10rpx;
-
-      .price {
-        margin-bottom: 4rpx;
-      }
-
-      .number {
-        font-size: 26rpx;
-        color: $font-color-base;
-        margin-left: 20rpx;
-      }
-    }
-
-    .step-box {
-      position: relative;
-    }
-  }
-}
-
-.yt-list {
-  margin-top: 16rpx;
-  background: #fff;
-}
-
-.yt-list-cell {
-  display: flex;
-  align-items: center;
-  padding: 10rpx 30rpx 10rpx 40rpx;
-  line-height: 70rpx;
-  position: relative;
-
-  &.cell-hover {
-    background: #fafafa;
-  }
-
-  &.b-b:after {
-    left: 30rpx;
-  }
-
-  .cell-icon {
-    height: 32rpx;
-    width: 32rpx;
-    font-size: 22rpx;
-    color: #fff;
-    text-align: center;
-    line-height: 32rpx;
-    background: #f85e52;
-    border-radius: 4rpx;
-    margin-right: 12rpx;
-
-    &.hb {
-      background: #ffaa0e;
-    }
-
-    &.lpk {
-      background: #3ab54a;
-    }
-  }
-
-  .cell-more {
-    align-self: center;
-    font-size: 24rpx;
-    color: $font-color-light;
-    margin-left: 8rpx;
-    margin-right: -10rpx;
-  }
-
-  .cell-tit {
-    flex: 1;
-    font-size: 26rpx;
-    color: $font-color-light;
-    margin-right: 10rpx;
-  }
-
-  .cell-tip {
-    font-size: 26rpx;
-    color: $font-color-dark;
-
-    &.disabled {
-      color: $font-color-light;
-    }
-
-    &.active {
-      color: $base-color;
-    }
-
-    &.red {
-      color: $base-color;
-    }
-  }
-
-  &.desc-cell {
-    .cell-tit {
-      max-width: 90rpx;
-    }
-  }
-
-  .desc {
-    flex: 1;
-    font-size: $font-base;
-    color: $font-color-dark;
-  }
-
-  .integration {
-    flex: 1;
-    font-size: $font-base;
-    color: $font-color-dark;
-    text-align: right;
-  }
-}
-
-/* 支付列表 */
-.pay-list {
-  padding-left: 40rpx;
-  margin-top: 16rpx;
-  background: #fff;
-
-  .pay-item {
-    display: flex;
-    align-items: center;
-    padding-right: 20rpx;
-    line-height: 1;
-    height: 110rpx;
-    position: relative;
-  }
-
-  .icon-weixinzhifu {
-    width: 80rpx;
-    font-size: 40rpx;
-    color: #6bcc03;
-  }
-
-  .icon-alipay {
-    width: 80rpx;
-    font-size: 40rpx;
-    color: #06b4fd;
-  }
-
-  .icon-xuanzhong2 {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 60rpx;
-    height: 60rpx;
-    font-size: 40rpx;
-    color: $base-color;
-  }
-
-  .tit {
-    font-size: 32rpx;
-    color: $font-color-dark;
-    flex: 1;
-  }
-}
-
-.footer {
-  position: fixed;
-  left: 0;
-  bottom: 0;
-  z-index: 995;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 90rpx;
-  justify-content: space-between;
-  font-size: 30rpx;
-  background-color: #fff;
-  z-index: 998;
-  color: $font-color-base;
-  box-shadow: 0 -1px 5px rgba(0, 0, 0, 0.1);
-
-  .price-content {
-    padding-left: 30rpx;
-  }
-
-  .price-tip {
-    color: $base-color;
-    margin-left: 8rpx;
-  }
-
-  .price {
-    font-size: 36rpx;
-    color: $base-color;
-  }
-
-  .submit {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 280rpx;
-    height: 100%;
-    color: #fff;
-    font-size: 32rpx;
-    background-color: $base-color;
-  }
-}
-
-/* 优惠券面板 */
-.mask {
-  display: flex;
-  align-items: flex-end;
-  position: fixed;
-  left: 0;
-  top: var(--window-top);
-  bottom: 0;
-  width: 100%;
-  background: rgba(0, 0, 0, 0);
-  z-index: 9995;
-  transition: 0.3s;
-
-  .mask-content {
-    width: 100%;
-    min-height: 30vh;
-    max-height: 70vh;
-    background: #f3f3f3;
-    transform: translateY(100%);
-    transition: 0.3s;
-    overflow-y: scroll;
-  }
-
-  &.none {
-    display: none;
-  }
-
-  &.show {
-    background: rgba(0, 0, 0, 0.4);
-
-    .mask-content {
-      transform: translateY(0);
-    }
-  }
-}
-
-/* 优惠券列表 */
-.coupon-item {
-  display: flex;
-  flex-direction: column;
-  margin: 20rpx 24rpx;
-  background: #fff;
-
-  .con {
-    display: flex;
-    align-items: center;
-    position: relative;
-    height: 120rpx;
-    padding: 0 30rpx;
-
-    &:after {
-      position: absolute;
-      left: 0;
-      bottom: 0;
-      content: '';
-      width: 100%;
-      height: 0;
-      border-bottom: 1px dashed #f3f3f3;
-      transform: scaleY(50%);
-    }
-  }
-
-  .left {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    flex: 1;
-    overflow: hidden;
-    height: 100rpx;
-  }
-
-  .title {
-    font-size: 32rpx;
-    color: $font-color-dark;
-    margin-bottom: 10rpx;
-  }
-
-  .time {
-    font-size: 24rpx;
-    color: $font-color-light;
-  }
-
-  .right {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    font-size: 26rpx;
-    color: $font-color-base;
-    height: 100rpx;
-  }
-
-  .price {
-    font-size: 44rpx;
-    color: $base-color;
-
-    &:before {
-      content: '￥';
-      font-size: 34rpx;
-    }
-  }
-
-  .tips {
-    font-size: 24rpx;
-    color: $font-color-light;
-    line-height: 60rpx;
-    padding-left: 30rpx;
-  }
-
-  .circle {
-    position: absolute;
-    left: -6rpx;
-    bottom: -10rpx;
-    z-index: 10;
-    width: 20rpx;
-    height: 20rpx;
-    background: #f3f3f3;
-    border-radius: 100px;
-
-    &.r {
-      left: auto;
-      right: -6rpx;
-    }
-  }
-}
+<style scoped lang="scss">
+.checkout-page { width: min(1200px, calc(100% - 48px)); min-height: 700px; margin: 20px auto 80px; color: #26282c; }
+.checkout-breadcrumb { margin-bottom: 14px; color: #8a8d92; font-size: 12px; }.checkout-breadcrumb strong { color: #34363a; }
+.checkout-heading { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 22px; }.checkout-title, .checkout-subtitle { display: block; }.checkout-title { font-size: 28px; font-weight: 800; }.checkout-subtitle { margin-top: 6px; color: #85888d; font-size: 12px; }
+.checkout-steps { display: flex; gap: 28px; color: #a0a2a6; font-size: 12px; }.checkout-steps text { padding-bottom: 8px; border-bottom: 2px solid #ddd; }.checkout-steps .done { color: #777; }.checkout-steps .active { border-color: #e1251b; color: #e1251b; font-weight: 700; }
+.checkout-state { display: grid; place-items: center; min-height: 420px; padding: 40px; border: 1px solid #e2e3e5; background: #fff; color: #7c7f84; text-align: center; }.checkout-state .state-title { color: #292b2f; font-size: 20px; font-weight: 700; }.checkout-error { border-top: 3px solid #e1251b; }.state-actions { display: flex; gap: 10px; margin-top: 20px; }.state-actions button { min-width: 140px; height: 40px; border-radius: 2px; font-size: 13px; }.secondary-button { border: 1px solid #ccc; background: #fff; }.primary-button { border: 1px solid #e1251b; color: #fff; background: #e1251b; }
+.error-submit { width: 280px; margin-top: 10px; }
+.checkout-section { margin-bottom: 14px; border: 1px solid #e1e2e4; background: #fff; }.section-header { display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 20px; border-bottom: 1px solid #ececee; }.section-header > text { font-size: 16px; font-weight: 700; }.section-header button { border: 0; color: #e1251b; background: transparent; font-size: 12px; }.section-header small { color: #888; }
+.selected-address, .missing-address { display: flex; align-items: center; gap: 18px; min-height: 94px; margin: 16px 20px; padding: 16px 18px; border: 2px solid #e1251b; cursor: pointer; }.address-tag { padding: 5px 8px; color: #fff; background: #e1251b; font-size: 11px; }.selected-address view { flex: 1; }.selected-address strong, .selected-address view text, .missing-address strong, .missing-address text { display: block; }.selected-address view text, .missing-address text { margin-top: 8px; color: #696c71; font-size: 12px; }.default-tag { color: #e1251b; font-size: 11px; }.missing-address { border-style: dashed; border-color: #bbb; }.missing-address::before { content: '+'; color: #e1251b; font-size: 30px; }
+.goods-table-head, .checkout-item { display: grid; grid-template-columns: minmax(0, 1fr) 120px 90px 120px; align-items: center; gap: 16px; padding: 12px 20px; }.goods-table-head { color: #777a7f; background: #f7f7f8; font-size: 12px; }.goods-table-head text:not(:first-child), .checkout-item > text, .checkout-item > strong { text-align: right; }.checkout-item { min-height: 116px; border-top: 1px solid #eee; font-size: 13px; }.item-product { display: flex; align-items: center; gap: 16px; min-width: 0; }.item-product image { flex: 0 0 84px; width: 84px; height: 84px; background: #f7f7f7; }.item-product view { min-width: 0; }.item-product strong, .item-product text, .item-product small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.item-product text { margin-top: 8px; color: #888; font-size: 12px; }.item-product small { margin-top: 7px; color: #e1251b; font-size: 11px; }.checkout-item > strong { color: #e1251b; }
+.checkout-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; align-items: start; gap: 16px; }.benefit-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 68px; padding: 10px 20px; border: 0; border-bottom: 1px solid #eee; background: #fff; text-align: left; }.benefit-row:last-child { border-bottom: 0; }.benefit-icon { display: grid; place-items: center; width: 28px; height: 28px; color: #fff; font-size: 11px; }.coupon-icon { background: #ef5a52; }.point-icon { background: #f2a319; }.benefit-row strong, .benefit-row small { display: block; }.benefit-row small { margin-top: 5px; color: #909399; font-size: 11px; }.benefit-row b { color: #e1251b; font-size: 12px; }.benefit-row input { width: 130px; height: 34px; border: 1px solid #d7d8da; text-align: center; }
+.note-panel textarea { box-sizing: border-box; width: calc(100% - 40px); height: 88px; margin: 16px 20px; padding: 12px; border: 1px solid #ddd; font-size: 13px; }
+.order-summary { position: sticky; top: 168px; padding: 20px; border: 1px solid #dfe0e2; background: #fff; }.order-summary h2 { margin: 0 0 18px; font-size: 17px; }.order-summary > view { display: flex; justify-content: space-between; margin: 13px 0; color: #686b70; font-size: 12px; }.order-summary .discount { color: #e1251b; }.order-summary .payable { align-items: baseline; margin-top: 20px; padding-top: 18px; border-top: 1px solid #ddd; color: #333; }.payable strong { color: #e1251b; font-size: 25px; }.order-summary p { color: #c5423b; font-size: 11px; }.submit-order { width: 100%; height: 46px; margin-top: 16px; border: 0; border-radius: 2px; color: #fff; background: #e1251b; font-weight: 700; }.submit-order:disabled { background: #c9c9ca; }
+.coupon-backdrop { position: fixed; inset: 0; z-index: 950; background: rgba(20,22,25,.42); }.coupon-drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(430px, 100vw); padding: 20px; overflow-y: auto; background: #f6f7f8; }.coupon-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }.coupon-heading strong { font-size: 19px; }.coupon-heading button { width: 34px; height: 34px; border: 0; background: transparent; font-size: 26px; }.coupon-option { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 76px; margin-bottom: 10px; padding: 14px; border: 1px solid #ddd; background: #fff; text-align: left; }.coupon-option.selected { border-color: #e1251b; }.coupon-option span strong, .coupon-option span small { display: block; }.coupon-option span small { margin-top: 6px; color: #888; font-size: 11px; }.coupon-option b, .coupon-option > strong { color: #e1251b; }.coupon-empty { padding: 80px 0; color: #999; text-align: center; }
+@media (max-width: 767px) { .checkout-page { width: calc(100% - 24px); margin-top: 14px; }.checkout-heading { align-items: flex-start; flex-direction: column; gap: 14px; }.checkout-steps { width: 100%; gap: 12px; justify-content: space-between; }.goods-table-head { display: none; }.checkout-item { grid-template-columns: minmax(0, 1fr) auto; }.checkout-item > text { display: none; }.checkout-layout { grid-template-columns: 1fr; }.order-summary { position: static; }.selected-address { align-items: flex-start; }.default-tag { display: none; } }
 </style>

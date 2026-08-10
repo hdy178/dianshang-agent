@@ -92,7 +92,10 @@ if (-not (Test-Path -LiteralPath $databaseEnv)) {
 
 foreach ($name in @(
     'DASHSCOPE_API_KEY', 'DASHSCOPE_BASE_URL', 'DASHSCOPE_MODEL',
-    'JWT_SECRET', 'MALL_CORS_ALLOWED_ORIGINS'
+    'JWT_SECRET', 'MALL_CORS_ALLOWED_ORIGINS', 'MALL_SMS_PROVIDER',
+    'MALL_SMS_EXPOSE_CODE', 'MALL_SMS_COOLDOWN_SECONDS',
+    'ALIYUN_SMS_ACCESS_KEY_ID', 'ALIYUN_SMS_ACCESS_KEY_SECRET',
+    'ALIYUN_SMS_ENDPOINT', 'ALIYUN_SMS_SIGN_NAME', 'ALIYUN_SMS_TEMPLATE_CODE'
 )) {
     Import-ConfiguredEnvironment $name
 }
@@ -100,9 +103,21 @@ if (-not $env:DASHSCOPE_API_KEY) { throw 'DASHSCOPE_API_KEY is not configured in
 if (-not $env:JWT_SECRET -or $env:JWT_SECRET.Length -lt 32) { throw 'JWT_SECRET must contain at least 32 characters.' }
 if (-not $env:DASHSCOPE_BASE_URL) { $env:DASHSCOPE_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode' }
 if (-not $env:DASHSCOPE_MODEL) { $env:DASHSCOPE_MODEL = 'qwen-plus' }
+if (-not $env:MALL_SMS_PROVIDER) { $env:MALL_SMS_PROVIDER = 'sandbox' }
+if ($env:MALL_SMS_PROVIDER -eq 'aliyun') {
+    foreach ($requiredSmsSetting in @(
+        'ALIYUN_SMS_ACCESS_KEY_ID', 'ALIYUN_SMS_ACCESS_KEY_SECRET',
+        'ALIYUN_SMS_SIGN_NAME', 'ALIYUN_SMS_TEMPLATE_CODE'
+    )) {
+        if (-not (Get-Item -Path "Env:$requiredSmsSetting" -ErrorAction SilentlyContinue)) {
+            throw "$requiredSmsSetting is required when MALL_SMS_PROVIDER=aliyun."
+        }
+    }
+    $env:MALL_SMS_EXPOSE_CODE = 'false'
+}
 $env:VITE_AGENT_MODEL_LABEL = $env:DASHSCOPE_MODEL
 $env:VITE_API_BASE_URL = 'http://127.0.0.1:8085'
-$env:VITE_LOCAL_CATALOG = 'true'
+$env:VITE_LOCAL_CATALOG = 'false'
 $env:VITE_APP_DEBUG = 'false'
 $env:VITE_USE_ALIPAY = 'false'
 $env:JAVA_HOME = Resolve-JavaHome
@@ -116,9 +131,9 @@ Start-Sleep -Milliseconds 600
 
 Set-Location $repo
 if (-not $SkipBuild) {
-    & mvn -pl mall-agent -DskipTests install
+    & mvn -pl mall-agent -am -DskipTests install
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & mvn -pl mall-portal -DskipTests '-Ddocker.skip=true' package
+    & mvn -pl mall-portal -am -DskipTests '-Ddocker.skip=true' package
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $pnpm --dir mall-agent-web build
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

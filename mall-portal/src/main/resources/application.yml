@@ -34,6 +34,7 @@ secure:
       - /*/*.css
       - /*/*.png
       - /local/products/**
+      - /local/catalog/**
       - /ws/customer-service
       - /favicon.ico
       - /actuator/**
