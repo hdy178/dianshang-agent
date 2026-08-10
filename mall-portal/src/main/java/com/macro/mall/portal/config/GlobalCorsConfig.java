@@ -30,7 +30,7 @@ public class GlobalCorsConfig {
         config.setAllowCredentials(true);
         config.setAllowedHeaders(List.of(
                 "Authorization", "Content-Type", "Accept", "Last-Event-ID",
-                "X-Requested-With"));
+                "X-Requested-With", "source-client"));
         config.setAllowedMethods(List.of(
                 "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setExposedHeaders(List.of("Retry-After"));

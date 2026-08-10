@@ -19,6 +19,7 @@ class GlobalCorsConfigTest {
         assertThat(allowed.getHeader("Access-Control-Allow-Origin"))
                 .isEqualTo("https://shop.example.com");
         assertThat(allowed.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
+        assertThat(allowed.getHeader("Access-Control-Allow-Headers")).contains("source-client");
 
         MockHttpServletResponse denied = preflight(filter, "https://untrusted.example.com");
         assertThat(denied.getHeader("Access-Control-Allow-Origin")).isNull();
@@ -29,7 +30,8 @@ class GlobalCorsConfigTest {
         MockHttpServletRequest request = new MockHttpServletRequest("OPTIONS", "/agent/conversations");
         request.addHeader("Origin", origin);
         request.addHeader("Access-Control-Request-Method", "POST");
-        request.addHeader("Access-Control-Request-Headers", "Authorization, Content-Type");
+        request.addHeader(
+                "Access-Control-Request-Headers", "Authorization, Content-Type, source-client");
         MockHttpServletResponse response = new MockHttpServletResponse();
         filter.doFilter(request, response, new MockFilterChain());
         return response;
