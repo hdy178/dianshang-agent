@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -36,6 +39,7 @@ import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -188,6 +192,26 @@ class AgentPortalHostSmokeTest {
         verify(rateLimiter).acquire(42L, "198.51.100.24");
     }
 
+    @Test
+    void authenticatedAsyncDispatchCompletesWithoutASecondAuthorizationFailure() throws Exception {
+        UmsMember member = new UmsMember();
+        member.setId(43L);
+        member.setUsername("async-member");
+        MemberDetails principal = new MemberDetails(member);
+        when(jwtTokenUtil.getUserNameFromToken("async-token")).thenReturn("async-member");
+        when(members.loadUserByUsername("async-member")).thenReturn(principal);
+        when(jwtTokenUtil.validateToken("async-token", principal)).thenReturn(true);
+
+        var result = mvc.perform(get("/protected-async")
+                        .header("Authorization", "Bearer async-token"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        mvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(content().string("complete"));
+    }
+
     private <T> void assertJdbcRepository(Class<T> port) {
         Map<String, T> beans = context.getBeansOfType(port);
         assertThat(beans).hasSize(1);
@@ -221,6 +245,11 @@ class AgentPortalHostSmokeTest {
         @GetMapping("/home/task1-legacy-failure")
         void fail() {
             throw new ApiException("legacy-handler");
+        }
+
+        @GetMapping("/protected-async")
+        Callable<String> protectedAsync() {
+            return () -> "complete";
         }
     }
 }

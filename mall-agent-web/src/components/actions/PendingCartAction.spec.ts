@@ -68,6 +68,73 @@ describe('PendingCartAction', () => {
     expect(wrapper.find('[data-testid="confirm-cart"]').exists()).toBe(false)
   })
 
+  it('asks the storefront shell to open the cart after a successful embedded action', async () => {
+    window.history.replaceState({}, '', '/?embedded=1')
+    const parent = { postMessage: vi.fn() }
+    const originalParent = window.parent
+    Object.defineProperty(window, 'parent', { configurable: true, value: parent })
+    const wrapper = mount(PendingCartAction, { props: {
+      action: action(),
+      confirm: vi.fn(async () => ({ actionId: 5, cartItemId: 88, quantity: 1, replayed: false })),
+      cancel: vi.fn(),
+    } })
+    await wrapper.get('[data-testid="confirm-cart"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="action-result"] button').trigger('click')
+    expect(parent.postMessage).toHaveBeenCalledWith(
+      { type: 'mall:agent:navigate', path: 'cart' },
+      window.location.origin,
+    )
+    Object.defineProperty(window, 'parent', { configurable: true, value: originalParent })
+    window.history.replaceState({}, '', '/')
+  })
+
+  it('renders and confirms an enterprise order action without inventing cart fields', async () => {
+    const confirm = vi.fn(async () => ({
+      actionId: 6, actionType: 'CREATE_ORDER' as const, status: 'EXECUTED',
+      resultType: 'CHECKOUT', resultId: 901, replayed: false,
+    }))
+    const wrapper = mount(PendingCartAction, { props: {
+      action: action({
+        pendingActionId: 6, actionType: 'CREATE_ORDER', displayName: '创建订单',
+        productId: undefined, skuId: undefined, quantity: undefined,
+      }),
+      confirm,
+      cancel: vi.fn(),
+    } })
+
+    expect(wrapper.text()).toContain('创建订单')
+    expect(wrapper.text()).toContain('确认下单')
+    expect(wrapper.text()).not.toContain('SKU')
+    await wrapper.get('[data-testid="confirm-cart"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledWith(6, 'CREATE_ORDER')
+    expect(wrapper.text()).toContain('订单已创建')
+    expect(wrapper.text()).toContain('业务编号：901')
+    expect(wrapper.text()).toContain('查看我的订单')
+  })
+
+  it('renders a shop-scoped human-service handoff confirmation', async () => {
+    const wrapper = mount(PendingCartAction, { props: {
+      action: action({
+        pendingActionId: 7, actionType: 'HUMAN_HANDOFF', displayName: '转接店铺人工客服',
+        productId: undefined, skuId: undefined, quantity: undefined,
+      }),
+      confirm: vi.fn(async () => ({
+        actionId: 7, actionType: 'HUMAN_HANDOFF' as const, status: 'EXECUTED',
+        resultType: 'CUSTOMER_SERVICE_CONVERSATION', resultId: 902, replayed: false,
+      })),
+      cancel: vi.fn(),
+    } })
+
+    expect(wrapper.text()).toContain('确认转接')
+    expect(wrapper.text()).toContain('所属店铺的人工客服队列')
+    await wrapper.get('[data-testid="confirm-cart"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('已转接店铺人工客服')
+    expect(wrapper.text()).not.toContain('去购物车结算')
+  })
+
   it.each([
     [new AgentApiError('ACTION_EXPIRED', 409, 'trace-expired'), '确认已过期，请重新发起请求'],
     [new AgentApiError('ACTION_CONFLICT', 409, 'trace-conflict'), '操作状态已变化，请刷新会话后重试'],

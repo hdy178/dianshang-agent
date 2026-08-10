@@ -229,7 +229,7 @@ final class StrictShoppingFixtureChatModel implements ChatModel {
         if (!fixture.path("inputContains").isArray()
                 || fixture.path("inputContains").isEmpty()
                 || !fixture.path("availableTools").isArray()
-                || fixture.path("availableTools").size() != 6
+                || fixture.path("availableTools").isEmpty()
                 || !fixture.path("turns").isArray()
                 || fixture.path("turns").size() != 6) {
             throw new IllegalArgumentException("fixture shape is invalid");

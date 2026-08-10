@@ -53,6 +53,17 @@ class LocalAgentComponentsTest {
     }
 
     @Test
+    void genericComputerKeywordFindsAffordableLaptopsOnTheFirstPage() {
+        LocalProductCatalogAdapter catalog = new LocalProductCatalogAdapter(Clock.systemUTC());
+
+        var products = catalog.search(new ProductSearchCriteria("电脑", null, null,
+                BigDecimal.ZERO, new BigDecimal("8000"), ProductSort.RELEVANCE, 0, 10));
+
+        assertThat(products).extracting(product -> product.productId())
+                .containsExactly(1001L, 1002L, 1003L);
+    }
+
+    @Test
     void promotionAppliesQuantityOnceAndOnlyDocumentedThresholdCoupon() {
         LocalProductCatalogAdapter catalog = new LocalProductCatalogAdapter(Clock.systemUTC());
         LocalPromotionAdapter promotions = new LocalPromotionAdapter(catalog, Clock.systemUTC());

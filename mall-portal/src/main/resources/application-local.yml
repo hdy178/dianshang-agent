@@ -16,7 +16,7 @@ spring:
     locations: classpath:db/agent,classpath:db/agent-local
   ai:
     model:
-      chat: none
+      chat: openai
       embedding: none
       image: none
       audio:
@@ -49,8 +49,8 @@ spring:
 
 mall:
   agent:
-    mock-enabled: true
-    model: qwen-plus
+    mock-enabled: false
+    model: ${DASHSCOPE_MODEL:qwen3-max}
     max-tool-calls: 5
     turn-timeout: 45s
     tool-timeout: 3s

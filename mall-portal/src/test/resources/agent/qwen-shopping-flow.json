@@ -7,7 +7,12 @@
     "compareProducts",
     "calculateBestPromotion",
     "getMemberPreferences",
-    "prepareAddToCart"
+    "prepareAddToCart",
+    "queryCart",
+    "prepareCheckout",
+    "prepareOrder",
+    "queryOrders",
+    "requestHumanService"
   ],
   "turns": [
     {

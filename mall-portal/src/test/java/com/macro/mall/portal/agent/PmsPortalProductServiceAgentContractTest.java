@@ -6,8 +6,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.macro.mall.mapper.PmsBrandMapper;
+import com.macro.mall.mapper.PmsProductAttributeMapper;
 import com.macro.mall.mapper.PmsProductMapper;
+import com.macro.mall.mapper.PmsSkuStockMapper;
 import com.macro.mall.model.PmsProduct;
+import com.macro.mall.portal.dao.PortalProductDao;
 import com.macro.mall.portal.service.impl.PmsPortalProductServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +28,15 @@ class PmsPortalProductServiceAgentContractTest {
     @Mock
     private PmsBrandMapper brandMapper;
 
+    @Mock
+    private PmsProductAttributeMapper productAttributeMapper;
+
+    @Mock
+    private PmsSkuStockMapper skuStockMapper;
+
+    @Mock
+    private PortalProductDao portalProductDao;
+
     private PmsPortalProductServiceImpl products;
 
     @BeforeEach
@@ -32,6 +44,9 @@ class PmsPortalProductServiceAgentContractTest {
         products = new PmsPortalProductServiceImpl();
         ReflectionTestUtils.setField(products, "productMapper", productMapper);
         ReflectionTestUtils.setField(products, "brandMapper", brandMapper);
+        ReflectionTestUtils.setField(products, "productAttributeMapper", productAttributeMapper);
+        ReflectionTestUtils.setField(products, "skuStockMapper", skuStockMapper);
+        ReflectionTestUtils.setField(products, "portalProductDao", portalProductDao);
     }
 
     @Test
@@ -52,5 +67,20 @@ class PmsPortalProductServiceAgentContractTest {
         when(brandMapper.selectByPrimaryKey(2L)).thenThrow(failure);
 
         assertThatThrownBy(() -> products.detail(10L)).isSameAs(failure);
+    }
+
+    @Test
+    void detailTreatsAnUnsetAttributeCategoryAsAnEmptyAttributeSet() {
+        PmsProduct product = new PmsProduct();
+        product.setId(910006L);
+        product.setBrandId(900001L);
+        product.setPromotionType(1);
+        when(productMapper.selectByPrimaryKey(910006L)).thenReturn(product);
+
+        var detail = products.detail(910006L);
+
+        assertThat(detail.getProductAttributeList()).isEmpty();
+        assertThat(detail.getProductAttributeValueList()).isEmpty();
+        verifyNoInteractions(productAttributeMapper);
     }
 }

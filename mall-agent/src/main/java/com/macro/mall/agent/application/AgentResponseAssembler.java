@@ -26,16 +26,21 @@ import org.springframework.stereotype.Component;
 @Component
 public final class AgentResponseAssembler {
 
-    private static final Map<String, Set<String>> ARGUMENT_FIELDS = Map.of(
-            "searchProducts", Set.of("keyword", "categoryId", "brandId", "minPrice",
-                    "maxPrice", "sort", "page", "pageSize"),
-            "getProductDetails", Set.of("productIds"),
-            "compareProducts", Set.of("productIds", "dimensions"),
-            "calculateBestPromotion", Set.of("productId", "skuId", "quantity"),
-            "getMemberPreferences", Set.of(),
-            "prepareAddToCart", Set.of("productId", "skuId", "quantity"));
+    private static final Map<String, Set<String>> ARGUMENT_FIELDS = Map.ofEntries(
+            Map.entry("searchProducts", Set.of("keyword", "categoryId", "brandId", "minPrice",
+                    "maxPrice", "sort", "page", "pageSize")),
+            Map.entry("getProductDetails", Set.of("productIds")),
+            Map.entry("compareProducts", Set.of("productIds", "dimensions")),
+            Map.entry("calculateBestPromotion", Set.of("productId", "skuId", "quantity")),
+            Map.entry("getMemberPreferences", Set.of()),
+            Map.entry("prepareAddToCart", Set.of("productId", "skuId", "quantity")),
+            Map.entry("queryCart", Set.of()),
+            Map.entry("prepareCheckout", Set.of("cartItemIds", "addressId", "couponId", "paymentMethod")),
+            Map.entry("queryOrders", Set.of("status", "limit")),
+            Map.entry("prepareOrder", Set.of("previewToken")),
+            Map.entry("requestHumanService", Set.of("sourceType", "sourceId", "reason")));
     private static final Set<String> SAFE_RESULT_FIELDS = Set.of(
-            "products", "productId", "skuId", "quantity", "pendingActionId", "status",
+            "products", "productId", "skuId", "quantity", "pendingActionId", "actionType", "status",
             "expiresAt", "originalAmount", "payableAmount", "appliedPromotions",
             "dimensions", "missingProductIds", "observedAt", "brandIds", "categoryIds",
             "typicalBudget", "attributes");
@@ -83,7 +88,7 @@ public final class AgentResponseAssembler {
     }
 
     public Map<String, Object> actionData(String toolName, String result) {
-        if (!"prepareAddToCart".equals(toolName)) {
+        if (!Set.of("prepareAddToCart", "prepareOrder", "requestHumanService").contains(toolName)) {
             return Map.of();
         }
         JsonNode root = readObject(result);
@@ -94,7 +99,20 @@ public final class AgentResponseAssembler {
         copyPositiveLong(root, action, "quantity");
         copyText(root, action, "status", 24);
         copyText(root, action, "expiresAt", 80);
-        action.put("actionType", "ADD_TO_CART");
+        String actionType = switch (toolName) {
+            case "prepareAddToCart" -> "ADD_TO_CART";
+            case "prepareOrder" -> "CREATE_ORDER";
+            case "requestHumanService" -> "HUMAN_HANDOFF";
+            default -> null;
+        };
+        if (actionType != null) action.put("actionType", actionType);
+        if ("prepareAddToCart".equals(toolName)) {
+            copyText(root, action, "displayName", 200);
+        } else if ("prepareOrder".equals(toolName)) {
+            action.put("displayName", "创建订单");
+        } else if ("requestHumanService".equals(toolName)) {
+            action.put("displayName", "转接店铺人工客服");
+        }
         return action.containsKey("pendingActionId") ? Map.of("action", action) : Map.of();
     }
 
@@ -324,6 +342,7 @@ public final class AgentResponseAssembler {
             copyPositiveLong(product, item, "productId");
             copyText(product, item, "name", 200);
             copyText(product, item, "subtitle", 300);
+            if (!item.containsKey("subtitle")) copyText(product, item, "description", 300, "subtitle");
             copyText(product, item, "imageUrl", 500);
             if (product.path("price").isNumber()
                     && product.path("price").decimalValue().signum() >= 0) {
@@ -332,11 +351,37 @@ public final class AgentResponseAssembler {
             if (product.path("inStock").isBoolean()) {
                 item.put("inStock", product.path("inStock").booleanValue());
             }
+            deriveSkuFields(product, item);
             if (!item.isEmpty()) {
                 safe.add(Map.copyOf(item));
             }
         }
         return List.copyOf(safe);
+    }
+
+    private static void deriveSkuFields(JsonNode product, Map<String, Object> item) {
+        JsonNode skus = product.path("skus");
+        if (!skus.isArray()) return;
+        BigDecimal lowestPrice = null;
+        long stock = 0L;
+        Long firstSkuId = null;
+        for (JsonNode sku : skus) {
+            if (firstSkuId == null && sku.path("skuId").canConvertToLong()
+                    && sku.path("skuId").longValue() > 0) {
+                firstSkuId = sku.path("skuId").longValue();
+            }
+            if (sku.path("price").isNumber() && sku.path("price").decimalValue().signum() >= 0
+                    && (lowestPrice == null || sku.path("price").decimalValue().compareTo(lowestPrice) < 0)) {
+                lowestPrice = sku.path("price").decimalValue();
+            }
+            if (sku.path("stock").canConvertToLong() && sku.path("stock").longValue() > 0) {
+                stock = Math.min(Long.MAX_VALUE - stock, sku.path("stock").longValue()) + stock;
+            }
+        }
+        if (!item.containsKey("skuId") && firstSkuId != null) item.put("skuId", firstSkuId);
+        if (!item.containsKey("price") && lowestPrice != null) item.put("price", lowestPrice);
+        if (!item.containsKey("inStock") && skus.size() > 0) item.put("inStock", stock > 0);
+        if (stock > 0) item.put("stock", stock);
     }
 
     private static void copyPositiveLong(JsonNode source, Map<String, Object> target,
@@ -349,10 +394,15 @@ public final class AgentResponseAssembler {
 
     private static void copyText(JsonNode source, Map<String, Object> target, String field,
                                  int maxLength) {
+        copyText(source, target, field, maxLength, field);
+    }
+
+    private static void copyText(JsonNode source, Map<String, Object> target, String field,
+                                 int maxLength, String targetField) {
         JsonNode value = source.path(field);
         if (value.isTextual() && !value.textValue().isBlank()
                 && value.textValue().length() <= maxLength) {
-            target.put(field, value.textValue());
+            target.put(targetField, value.textValue());
         }
     }
 

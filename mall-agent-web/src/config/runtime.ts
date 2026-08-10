@@ -6,8 +6,11 @@ export interface AgentRuntimeDisplay {
   warning: boolean
 }
 
-export function resolveAgentRuntime(value: string | undefined): AgentRuntimeDisplay {
+export function resolveAgentRuntime(value: string | undefined, modelLabel?: string): AgentRuntimeDisplay {
   if (value === 'local') return { runtime: 'local', label: 'LOCAL MOCK', warning: false }
-  if (value === 'prod') return { runtime: 'prod', label: 'PROD · qwen-plus', warning: false }
+  if (value === 'prod') {
+    const configuredLabel = modelLabel?.trim() || 'AI MODEL'
+    return { runtime: 'prod', label: `PROD · ${configuredLabel}`, warning: false }
+  }
   return { runtime: 'unknown', label: 'UNKNOWN', warning: true }
 }

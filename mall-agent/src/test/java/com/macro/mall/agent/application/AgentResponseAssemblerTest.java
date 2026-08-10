@@ -66,6 +66,42 @@ class AgentResponseAssemblerTest {
                 .isEqualTo(Instant.ofEpochSecond(1_786_229_801L, 160_595_000L).toString());
     }
 
+    @Test
+    void productDetailCardsDeriveCommerceFieldsFromSkus() {
+        String result = """
+                {"products":[{"productId":1001,"name":"ThinkBook 14+ 2026",
+                  "description":"笔记本·本地确定性商品",
+                  "skus":[{"skuId":10011,"price":6899.00,"stock":12}],
+                  "attributes":{"内存":"32G","存储":"1T"}}]}
+                """;
+
+        JsonNode card = json.valueToTree(assembler.artifactData("getProductDetails", result))
+                .at("/products/0");
+
+        assertThat(card.path("productId").asLong()).isEqualTo(1001L);
+        assertThat(card.path("skuId").asLong()).isEqualTo(10011L);
+        assertThat(card.path("subtitle").asText()).isEqualTo("笔记本·本地确定性商品");
+        assertThat(card.path("price").decimalValue()).isEqualByComparingTo("6899.00");
+        assertThat(card.path("stock").asLong()).isEqualTo(12L);
+        assertThat(card.path("inStock").asBoolean()).isTrue();
+    }
+
+    @Test
+    void extendedCommerceWritesBecomeExplicitConfirmationActions() throws Exception {
+        String result = """
+                {"pendingActionId":77,"actionType":"CREATE_ORDER","status":"PENDING",
+                 "expiresAt":"2026-08-10T02:20:00Z"}
+                """;
+
+        Map<String, Object> action = assembler.actionData("prepareOrder", result);
+
+        assertThat(action).containsKey("action");
+        JsonNode projected = json.valueToTree(action.get("action"));
+        assertThat(projected.path("pendingActionId").asLong()).isEqualTo(77L);
+        assertThat(projected.path("actionType").asText()).isEqualTo("CREATE_ORDER");
+        assertThat(projected.path("displayName").asText()).isEqualTo("创建订单");
+    }
+
     static String comparisonResult() {
         return """
                 {"products":[

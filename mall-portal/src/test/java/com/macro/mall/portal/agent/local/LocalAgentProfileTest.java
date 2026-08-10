@@ -50,7 +50,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 @SpringBootTest(classes = MallPortalApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.MOCK,
-        properties = "spring.profiles.active=local")
+        properties = {
+                "spring.profiles.active=local,agent-mock",
+                "spring.ai.model.chat=none"
+        })
 @AutoConfigureMockMvc
 @ExtendWith(OutputCaptureExtension.class)
 class LocalAgentProfileTest {
@@ -64,7 +67,7 @@ class LocalAgentProfileTest {
 
     @Test
     void realHostUsesUniqueLocalPortsModelRepositoriesAndAllMigrations() {
-        assertThat(environment.getActiveProfiles()).contains("local", "agent-mock");
+        assertThat(environment.getActiveProfiles()).contains("local");
         assertThat(environment.getProperty("server.port")).isEqualTo("8085");
         assertThat(environment.getProperty("management.health.redis.enabled"))
                 .isEqualTo("false");
@@ -110,7 +113,7 @@ class LocalAgentProfileTest {
                 .andExpect(status().isOk())
                 .andExpect(result -> assertThat(result.getResponse()
                         .getContentAsString(StandardCharsets.UTF_8))
-                        .contains("本地模拟导购助手", "completed"));
+                        .contains("ThinkBook 14+ 2026", "message.completed"));
 
         mvc.perform(get("/agent/conversations"))
                 .andExpect(status().isOk())

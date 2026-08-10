@@ -21,7 +21,10 @@ import com.macro.mall.agent.domain.model.ProductModels.ProductSearchCriteria;
 import com.macro.mall.agent.domain.model.ProductModels.ProductSummary;
 import com.macro.mall.agent.domain.model.ProductModels.SkuDetails;
 import com.macro.mall.agent.domain.port.CartPort;
+import com.macro.mall.agent.domain.port.CheckoutPort;
+import com.macro.mall.agent.domain.port.HumanServicePort;
 import com.macro.mall.agent.domain.port.MemberPreferencePort;
+import com.macro.mall.agent.domain.port.OrderQueryPort;
 import com.macro.mall.agent.domain.port.ProductCatalogPort;
 import com.macro.mall.agent.domain.port.PromotionPort;
 import jakarta.validation.Validation;
@@ -50,6 +53,9 @@ class ShoppingToolFactoryTest {
     private final MemberPreferencePort preferences = org.mockito.Mockito.mock(MemberPreferencePort.class);
     private final PendingActionService pendingActions = org.mockito.Mockito.mock(PendingActionService.class);
     private final CartPort cart = org.mockito.Mockito.mock(CartPort.class);
+    private final CheckoutPort checkout = org.mockito.Mockito.mock(CheckoutPort.class);
+    private final OrderQueryPort orders = org.mockito.Mockito.mock(OrderQueryPort.class);
+    private final HumanServicePort humanService = org.mockito.Mockito.mock(HumanServicePort.class);
     private Validator validator;
     private ShoppingToolFactory factory;
 
@@ -57,16 +63,18 @@ class ShoppingToolFactoryTest {
     void setUp() {
         validator = Validation.buildDefaultValidatorFactory().getValidator();
         factory = new ShoppingToolFactory(catalog, promotions, preferences, pendingActions,
-                validator, json);
+                checkout, orders, humanService, validator, json);
     }
 
     @Test
-    void createsAllSixRequestScopedToolsWithoutIdentityFields() {
+    void createsAllRequestScopedToolsWithoutIdentityFields() {
         ToolCallback[] callbacks = factory.create(new AgentExecutionContext(42L, 7L, 8L, "trace-1"));
 
         assertThat(callbacks).extracting(callback -> callback.getToolDefinition().name())
                 .containsExactlyInAnyOrder("searchProducts", "getProductDetails", "compareProducts",
-                        "calculateBestPromotion", "getMemberPreferences", "prepareAddToCart");
+                        "calculateBestPromotion", "getMemberPreferences", "prepareAddToCart",
+                        "queryCart", "prepareCheckout", "queryOrders", "prepareOrder",
+                        "requestHumanService");
         assertThat(callbacks).allSatisfy(callback -> {
             String schema = callback.getToolDefinition().inputSchema();
             assertThat(schema).doesNotContainIgnoringCase("memberId")
@@ -93,6 +101,21 @@ class ShoppingToolFactoryTest {
         assertThatThrownBy(() -> call("searchProducts", """
                 {"keyword":"phone","sort":"RELEVANCE","page":0,"pageSize":21}
                 """)).hasMessageContaining("validation");
+    }
+
+    @Test
+    void searchProductsTreatsZeroOptionalFilterIdsAsUnspecified() throws Exception {
+        when(catalog.search(any())).thenReturn(List.of());
+
+        call("searchProducts", """
+                {"keyword":"laptop","brandId":0,"categoryId":0,"minPrice":0,
+                 "maxPrice":3000,"sort":"RELEVANCE","page":1,"pageSize":10}
+                """);
+
+        ArgumentCaptor<ProductSearchCriteria> criteria = ArgumentCaptor.forClass(ProductSearchCriteria.class);
+        verify(catalog).search(criteria.capture());
+        assertThat(criteria.getValue().brandId()).isNull();
+        assertThat(criteria.getValue().categoryId()).isNull();
     }
 
     @Test
@@ -183,6 +206,61 @@ class ShoppingToolFactoryTest {
         }
 
         verify(pendingActions, never()).prepare(anyLong(), anyLong(), any(), anyString());
+    }
+
+    @Test
+    void checkoutAndOrderQueriesAlwaysUseAuthenticatedMember() throws Exception {
+        when(checkout.queryCart(42L)).thenReturn(
+                new CheckoutPort.CartSnapshot(List.of(), BigDecimal.ZERO));
+        when(checkout.preview(anyLong(), any())).thenReturn(new CheckoutPort.CheckoutPreview(
+                "preview-1", 950001L, new BigDecimal("1999.00"), List.of(), NOW.plusSeconds(600)));
+        when(orders.findOwned(42L, "ALL", 20)).thenReturn(List.of());
+
+        call("queryCart", "{}");
+        JsonNode preview = call("prepareCheckout", """
+                {"cartItemIds":[1,2],"addressId":950001,"paymentMethod":"SANDBOX"}
+                """);
+        call("queryOrders", "{\"status\":\"ALL\",\"limit\":20}");
+
+        verify(checkout).queryCart(42L);
+        verify(checkout).preview(org.mockito.ArgumentMatchers.eq(42L), any());
+        verify(orders).findOwned(42L, "ALL", 20);
+        assertThat(preview.path("previewToken").asText()).isEqualTo("preview-1");
+    }
+
+    @Test
+    void orderAndHumanWritesOnlyPrepareConfirmationActions() throws Exception {
+        var orderPending = new CheckoutPort.PendingWrite(
+                801L, "CREATE_ORDER", "PENDING", NOW.plusSeconds(600));
+        var handoffPending = new CheckoutPort.PendingWrite(
+                802L, "HUMAN_HANDOFF", "PENDING", NOW.plusSeconds(600));
+        when(checkout.prepareOrder(7L, 42L, "preview-1", "agent-order-8-preview-1"))
+                .thenReturn(orderPending);
+        when(humanService.prepareHandoff(anyLong(), anyLong(), any(), anyString()))
+                .thenReturn(handoffPending);
+
+        JsonNode order = call("prepareOrder", "{\"previewToken\":\"preview-1\"}");
+        JsonNode handoff = call("requestHumanService", """
+                {"sourceType":"PRODUCT","sourceId":910000,"reason":"Need invoice support"}
+                """);
+
+        verify(checkout).prepareOrder(7L, 42L, "preview-1", "agent-order-8-preview-1");
+        verify(humanService).prepareHandoff(
+                org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.eq(42L),
+                any(), anyString());
+        assertThat(order.path("pendingActionId").asLong()).isEqualTo(801L);
+        assertThat(handoff.path("pendingActionId").asLong()).isEqualTo(802L);
+    }
+
+    @Test
+    void checkoutToolsRejectModelControlledIdentityAndUnknownWriteFields() {
+        assertThatThrownBy(() -> call("prepareCheckout", """
+                {"memberId":99,"cartItemIds":[1],"addressId":950001,"paymentMethod":"SANDBOX"}
+                """)).hasMessageContaining("validation");
+        assertThatThrownBy(() -> call("prepareOrder", """
+                {"previewToken":"preview-1","createImmediately":true}
+                """)).hasMessageContaining("validation");
+        verify(checkout, never()).prepareOrder(anyLong(), anyLong(), anyString(), anyString());
     }
 
     @ParameterizedTest

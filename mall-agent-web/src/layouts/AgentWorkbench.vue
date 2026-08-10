@@ -20,7 +20,10 @@ const traceTrigger = ref<HTMLButtonElement | null>(null)
 const navigationDrawer = ref<HTMLElement | null>(null)
 const traceDrawer = ref<HTMLElement | null>(null)
 
-const runtime = computed(() => resolveAgentRuntime(props.runtimeValue ?? import.meta.env.VITE_AGENT_RUNTIME))
+const runtime = computed(() => resolveAgentRuntime(
+  props.runtimeValue ?? import.meta.env.VITE_AGENT_RUNTIME,
+  import.meta.env.VITE_AGENT_MODEL_LABEL,
+))
 const breakpoint = computed(() => width.value < 900 ? 'mobile' : width.value < 1280 ? 'tablet' : 'desktop')
 const health = computed(() => conversation.busy ? 'streaming' : conversation.errorCode ? 'degraded' : 'ready')
 
@@ -147,6 +150,9 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateWidth))
         <main class="conversation-pane">
           <ConversationHeader :title="conversation.activeConversationTitle" :loading="conversation.detailStatus === 'loading'" />
           <div v-if="conversation.detailStatus === 'error'" class="status-banner error detail-error" role="alert">会话详情加载失败，请重新选择会话。</div>
+          <div v-if="conversation.errorCode && !conversation.busy" class="status-banner error detail-error" role="alert">
+            当前操作未完成：{{ conversation.errorCode }}。请重试。
+          </div>
           <MessageList
             :messages="conversation.messages" :assistant-draft="conversation.assistantDraft" :busy="conversation.busy"
             :interrupted="conversation.interrupted" :error-code="conversation.errorCode"

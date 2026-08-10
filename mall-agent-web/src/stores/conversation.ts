@@ -81,8 +81,9 @@ const internalUseConversationStore = defineStore('agent-conversation', {
             await this.selectConversation(checkpoint.conversationId, true)
           } else clearAgentCheckpoint()
         }
-      } catch {
+      } catch (error) {
         this.listStatus = 'error'
+        this.errorCode = error instanceof Error ? error.message : 'CONVERSATION_LIST_FAILED'
       }
     },
     async createConversation(title: string): Promise<ConversationSummary | null> {
@@ -95,8 +96,9 @@ const internalUseConversationStore = defineStore('agent-conversation', {
         this.listStatus = 'ready'
         await this.selectConversation(created.id)
         return created
-      } catch {
+      } catch (error) {
         if (this.conversations.length === 0) this.listStatus = 'error'
+        this.errorCode = error instanceof Error ? error.message : 'CONVERSATION_CREATE_FAILED'
         return null
       } finally { this.creating = false }
     },
@@ -394,11 +396,16 @@ const internalUseConversationStore = defineStore('agent-conversation', {
       if (!content || this.busy) return false
       return await this.sendActive(content, false)
     },
-    async confirmPendingAction(actionId: number) {
-      return await this.client().confirmAction(actionId)
+    async confirmPendingAction(actionId: number, actionType?: import('../api/agent-types').AgentActionType) {
+      const client = this.client()
+      return actionType
+        ? await client.confirmAction(actionId, actionType)
+        : await client.confirmAction(actionId)
     },
-    async cancelPendingAction(actionId: number) {
-      await this.client().cancelAction(actionId)
+    async cancelPendingAction(actionId: number, actionType?: import('../api/agent-types').AgentActionType) {
+      const client = this.client()
+      if (actionType) await client.cancelAction(actionId, actionType)
+      else await client.cancelAction(actionId)
     },
   },
 })

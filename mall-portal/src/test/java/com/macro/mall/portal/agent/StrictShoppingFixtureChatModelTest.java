@@ -18,7 +18,9 @@ class StrictShoppingFixtureChatModelTest {
 
     private static final List<String> AVAILABLE_TOOLS = List.of(
             "searchProducts", "getProductDetails", "compareProducts",
-            "calculateBestPromotion", "getMemberPreferences", "prepareAddToCart");
+            "calculateBestPromotion", "getMemberPreferences", "prepareAddToCart",
+            "queryCart", "prepareCheckout", "prepareOrder", "queryOrders",
+            "requestHumanService");
 
     @Test
     void rejectsASecondSubscriptionToTheSamePublisherAsASecondModelCall() {

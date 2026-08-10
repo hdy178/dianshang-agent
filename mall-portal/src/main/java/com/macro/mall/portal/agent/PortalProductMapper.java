@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 final class PortalProductMapper {
 
@@ -26,6 +27,9 @@ final class PortalProductMapper {
     private static final int MAX_ATTRIBUTE_NAME_LENGTH = 64;
     private static final int MAX_ATTRIBUTE_VALUE_LENGTH = 256;
     private static final int MAX_SPECIFICATION_LENGTH = 512;
+    private static final Pattern LOCAL_PRODUCT_IMAGE = Pattern.compile(
+            "^/local/products/[A-Za-z0-9][A-Za-z0-9_-]{0,100}\\.(?:jpe?g|png|webp)$",
+            Pattern.CASE_INSENSITIVE);
 
     private PortalProductMapper() {
     }
@@ -142,6 +146,9 @@ final class PortalProductMapper {
         String normalized = safeText(value, 2_048);
         if (normalized == null) {
             return null;
+        }
+        if (LOCAL_PRODUCT_IMAGE.matcher(normalized).matches()) {
+            return normalized;
         }
         try {
             URI uri = URI.create(normalized);

@@ -1,0 +1,21 @@
+CREATE TABLE ec_agent_pending_action (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT NOT NULL,
+    member_id BIGINT NOT NULL,
+    action_type VARCHAR(32) NOT NULL,
+    payload_json JSON NOT NULL,
+    idempotency_key VARCHAR(100) NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
+    expires_at DATETIME(6) NOT NULL,
+    result_type VARCHAR(32) NULL,
+    result_id BIGINT NULL,
+    executed_at DATETIME(6) NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ec_agent_action_key (member_id, action_type, idempotency_key),
+    KEY idx_ec_agent_action_pending (member_id, conversation_id, status, expires_at),
+    CONSTRAINT fk_ec_agent_action_member FOREIGN KEY (member_id) REFERENCES ums_member (id),
+    CONSTRAINT chk_ec_agent_action_type CHECK (action_type IN ('CREATE_ORDER', 'HUMAN_HANDOFF')),
+    CONSTRAINT chk_ec_agent_action_status CHECK (status IN ('PENDING', 'EXECUTED', 'CANCELLED', 'FAILED'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

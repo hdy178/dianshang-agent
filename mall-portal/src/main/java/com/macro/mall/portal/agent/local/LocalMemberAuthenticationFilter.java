@@ -8,12 +8,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import org.springframework.context.annotation.Profile;
+import com.macro.mall.security.component.AuthenticatedSecurityFilter;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Profile("local")
-public final class LocalMemberAuthenticationFilter extends OncePerRequestFilter {
+public final class LocalMemberAuthenticationFilter extends OncePerRequestFilter
+        implements AuthenticatedSecurityFilter {
 
     @Override
     protected boolean shouldNotFilterAsyncDispatch() {

@@ -174,6 +174,18 @@ describe('agent API client', () => {
       .toEqual(['Bearer first-token', 'Bearer rotated-token', 'Bearer rotated-token'])
   })
 
+  it('accepts the storefront full bearer credential without duplicating its scheme', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({
+      code: 200, message: 'success', data: { items: [], page: 0, size: 20, hasNext: false },
+    }))
+    const client = createAgentClient({ fetch: fetcher, accessToken: () => 'Bearer signed.jwt-token' })
+
+    await client.listConversations()
+
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get('Authorization'))
+      .toBe('Bearer signed.jwt-token')
+  })
+
   it('POSTs streaming messages with cookies and no client identity', async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
       textStream(frame('message.started', 0, { status: 'STARTED' })),
@@ -325,6 +337,40 @@ describe('agent API client', () => {
     await expect(createAgentClient({ fetch: fetcher }).getPendingAction(7))
       .resolves.toMatchObject({ pendingActionId: 9, productId: 101 })
     expect(fetcher.mock.calls[0]?.[0]).toBe('/agent/actions/pending?conversationId=7')
+  })
+
+  it('routes order and human-service confirmations to the enterprise action boundary', async () => {
+    const queue = [
+      { code: 200, message: 'success', data: { actionId: 15, actionType: 'CREATE_ORDER', status: 'EXECUTED', resultType: 'CHECKOUT', resultId: 88, replayed: false } },
+      { code: 200, message: 'success', data: null },
+    ]
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(queue.shift()))
+    const client = createAgentClient({ fetch: fetcher })
+
+    await expect(client.confirmAction(15, 'CREATE_ORDER')).resolves.toMatchObject({ resultId: 88 })
+    await expect(client.cancelAction(16, 'HUMAN_HANDOFF')).resolves.toBeUndefined()
+
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      '/enterprise/agent/actions/15/confirm', '/enterprise/agent/actions/16/cancel',
+    ])
+  })
+
+  it('falls back to an enterprise pending action when no cart action exists', async () => {
+    const expiresAt = '2026-08-09T02:02:03Z'
+    const queue = [
+      { code: 200, message: 'success', data: null },
+      { code: 200, message: 'success', data: {
+        pendingActionId: 19, actionType: 'HUMAN_HANDOFF', status: 'PENDING', expiresAt,
+      } },
+    ]
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(queue.shift()))
+
+    await expect(createAgentClient({ fetch: fetcher }).getPendingAction(7))
+      .resolves.toMatchObject({ pendingActionId: 19, actionType: 'HUMAN_HANDOFF' })
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      '/agent/actions/pending?conversationId=7',
+      '/enterprise/agent/actions/pending?conversationId=7',
+    ])
   })
 
   it('rejects unsafe ids, pagination and malformed REST envelopes before use', async () => {

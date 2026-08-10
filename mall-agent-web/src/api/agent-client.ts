@@ -17,6 +17,7 @@ import {
   type ConversationDetail,
   type ConversationPage,
   type ConversationSummary,
+  type AgentActionType,
   type PendingCartAction,
 } from './agent-types'
 
@@ -24,6 +25,22 @@ const DEFAULT_MAX_SSE_BUFFER_BYTES = 1_048_576
 const MAX_ERROR_BODY_BYTES = 65_536
 type Fetch = typeof globalThis.fetch
 let defaultAccessToken: string | null = null
+
+function storefrontAccessToken(): string | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return window.localStorage.getItem('token') ?? window.sessionStorage.getItem('token')
+  } catch {
+    return null
+  }
+}
+
+export function hasAgentSessionCredential(): boolean {
+  const rawToken = (defaultAccessToken ?? storefrontAccessToken())?.trim()
+  if (!rawToken) return false
+  const token = /^Bearer\s+([A-Za-z0-9._~-]+)$/u.exec(rawToken)?.[1] ?? rawToken
+  return /^[A-Za-z0-9._~-]+$/u.test(token)
+}
 
 const memberTokenSchema = z.object({
   token: z.string().min(1).max(4096).regex(/^[A-Za-z0-9._~-]+$/u),
@@ -221,8 +238,8 @@ export interface AgentClient {
   listConversations(page?: number, size?: number): Promise<ConversationPage>
   getConversation(conversationId: number): Promise<ConversationDetail>
   deleteConversation(conversationId: number): Promise<void>
-  confirmAction(actionId: number): Promise<ActionConfirmation>
-  cancelAction(actionId: number): Promise<void>
+  confirmAction(actionId: number, actionType?: AgentActionType): Promise<ActionConfirmation>
+  cancelAction(actionId: number, actionType?: AgentActionType): Promise<void>
   getPendingAction(conversationId: number): Promise<PendingCartAction | null>
   streamMessage(conversationId: number, content: string, onEvent: (event: AgentSseEvent) => void, signal?: AbortSignal): Promise<void>
   replayEvents(conversationId: number, messageId: number, lastSequence: number, onEvent: (event: AgentSseEvent) => void, signal?: AbortSignal): Promise<void>
@@ -259,11 +276,12 @@ export async function authenticateAgentMember(
 
 export function createAgentClient(options: { fetch?: Fetch, accessToken?: () => string | null | undefined } = {}): AgentClient {
   const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis)
-  const accessToken = options.accessToken ?? (() => defaultAccessToken)
+  const accessToken = options.accessToken ?? (() => defaultAccessToken ?? storefrontAccessToken())
   const authorizedHeaders = (headers: HeadersInit): Headers => {
     const result = new Headers(headers)
-    const token = accessToken()?.trim()
-    if (token) {
+    const rawToken = accessToken()?.trim()
+    if (rawToken) {
+      const token = /^Bearer\s+([A-Za-z0-9._~-]+)$/u.exec(rawToken)?.[1] ?? rawToken
       if (!/^[A-Za-z0-9._~-]+$/u.test(token)) throw new AgentApiError('INVALID_ACCESS_TOKEN')
       result.set('Authorization', `Bearer ${token}`)
     }
@@ -295,14 +313,20 @@ export function createAgentClient(options: { fetch?: Fetch, accessToken?: () => 
     async deleteConversation(conversationId) {
       await request(`/agent/conversations/${id(conversationId)}`, { method: 'DELETE', headers: { Accept: 'application/json' } }, z.null())
     },
-    async confirmAction(actionId) {
-      return await request(`/agent/actions/${id(actionId)}/confirm`, { method: 'POST', headers: jsonHeaders(), body: '{}' }, actionConfirmationSchema)
+    async confirmAction(actionId, actionType = 'ADD_TO_CART') {
+      const endpoint = actionType === 'ADD_TO_CART' ? '/agent/actions' : '/enterprise/agent/actions'
+      return await request(`${endpoint}/${id(actionId)}/confirm`, { method: 'POST', headers: jsonHeaders(), body: '{}' }, actionConfirmationSchema)
     },
-    async cancelAction(actionId) {
-      await request(`/agent/actions/${id(actionId)}/cancel`, { method: 'POST', headers: jsonHeaders(), body: '{}' }, z.null())
+    async cancelAction(actionId, actionType = 'ADD_TO_CART') {
+      const endpoint = actionType === 'ADD_TO_CART' ? '/agent/actions' : '/enterprise/agent/actions'
+      await request(`${endpoint}/${id(actionId)}/cancel`, { method: 'POST', headers: jsonHeaders(), body: '{}' }, z.null())
     },
     async getPendingAction(conversationId) {
-      return await request(`/agent/actions/pending?conversationId=${id(conversationId)}`,
+      const conversation = id(conversationId)
+      const pending = await request(`/agent/actions/pending?conversationId=${conversation}`,
+        { method: 'GET', headers: { Accept: 'application/json' } }, pendingCartActionSchema.nullable())
+      if (pending) return pending
+      return await request(`/enterprise/agent/actions/pending?conversationId=${conversation}`,
         { method: 'GET', headers: { Accept: 'application/json' } }, pendingCartActionSchema.nullable())
     },
     async streamMessage(conversationId, content, onEvent, signal) {

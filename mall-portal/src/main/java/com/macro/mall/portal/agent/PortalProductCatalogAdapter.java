@@ -43,7 +43,7 @@ public class PortalProductCatalogAdapter implements ProductCatalogPort {
         Objects.requireNonNull(criteria, "criteria");
         Integer mallSort = MALL_SORTS.get(Objects.requireNonNull(criteria.sort(), "sort"));
         List<PmsProduct> result = products.search(criteria.keyword(), criteria.brandId(),
-                criteria.categoryId(), criteria.page(), criteria.size(), mallSort);
+                criteria.categoryId(), Math.addExact(criteria.page(), 1), criteria.size(), mallSort);
         if (result == null || result.isEmpty()) {
             return List.of();
         }

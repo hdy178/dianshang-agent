@@ -53,17 +53,17 @@ class PortalProductCatalogAdapterTest {
                 ProductSort.SALES, 2,
                 ProductSort.PRICE_ASC, 3,
                 ProductSort.PRICE_DESC, 4);
-        when(products.search("Java laptop", 5L, 7L, 2, 19, 0)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 2, 19, 1)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 2, 19, 2)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 2, 19, 3)).thenReturn(List.of());
-        when(products.search("Java laptop", 5L, 7L, 2, 19, 4)).thenReturn(List.of());
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 0)).thenReturn(List.of());
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 1)).thenReturn(List.of());
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 2)).thenReturn(List.of());
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 3)).thenReturn(List.of());
+        when(products.search("Java laptop", 5L, 7L, 3, 19, 4)).thenReturn(List.of());
 
         expectedSorts.forEach((sort, mallSort) -> adapter.search(new ProductSearchCriteria(
                 "Java laptop", 5L, 7L, null, null, sort, 2, 19)));
 
         expectedSorts.forEach((sort, mallSort) ->
-                verify(products).search("Java laptop", 5L, 7L, 2, 19, mallSort));
+                verify(products).search("Java laptop", 5L, 7L, 3, 19, mallSort));
     }
 
     @Test
@@ -72,7 +72,7 @@ class PortalProductCatalogAdapterTest {
         PmsProduct missing = product(2L, "Missing", null, 4);
         PmsProduct lower = product(3L, "Lower", new BigDecimal("5000.00"), 2);
         PmsProduct below = product(4L, "Below", new BigDecimal("4999.99"), 3);
-        when(products.search("laptop", null, 7L, 0, 20, 3))
+        when(products.search("laptop", null, 7L, 1, 20, 3))
                 .thenReturn(Arrays.asList(upper, null, missing, lower, below));
 
         List<ProductSummary> result = adapter.search(new ProductSearchCriteria(
@@ -85,7 +85,7 @@ class PortalProductCatalogAdapterTest {
 
     @Test
     void nullMallSearchResultIsAnEmptyStableResult() {
-        when(products.search(null, null, null, 0, 20, 0)).thenReturn(null);
+        when(products.search(null, null, null, 1, 20, 0)).thenReturn(null);
 
         assertThat(adapter.search(new ProductSearchCriteria(
                 null, null, null, null, null, ProductSort.RELEVANCE, 0, 20))).isEmpty();
@@ -96,7 +96,7 @@ class PortalProductCatalogAdapterTest {
         PmsProduct unsafe = product(1L, "Safe name", new BigDecimal("1.00"), 0);
         unsafe.setSubTitle("subtitle");
         unsafe.setPic("javascript:alert(1)");
-        when(products.search(null, null, null, 0, 20, 0)).thenReturn(List.of(unsafe));
+        when(products.search(null, null, null, 1, 20, 0)).thenReturn(List.of(unsafe));
 
         ProductSummary summary = adapter.search(new ProductSearchCriteria(
                 null, null, null, null, null, ProductSort.RELEVANCE, 0, 20)).get(0);
@@ -104,6 +104,19 @@ class PortalProductCatalogAdapterTest {
         assertThat(summary.imageUrl()).isNull();
         assertThat(summary.inStock()).isFalse();
         assertThat(summary.subtitle()).isEqualTo("subtitle");
+    }
+
+    @Test
+    void summaryMappingAllowsTheControlledLocalCatalogImagePath() {
+        PmsProduct local = product(2L, "Local image", new BigDecimal("6299.00"), 3);
+        local.setPic("/local/products/2003.jpg");
+        when(products.search("电脑", null, null, 1, 8, 2)).thenReturn(List.of(local));
+
+        ProductSummary summary = adapter.search(new ProductSearchCriteria(
+                "电脑", null, null, null, new BigDecimal("8000"),
+                ProductSort.SALES, 0, 8)).get(0);
+
+        assertThat(summary.imageUrl()).isEqualTo("/local/products/2003.jpg");
     }
 
     @Test

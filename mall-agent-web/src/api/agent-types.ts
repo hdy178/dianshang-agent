@@ -57,16 +57,24 @@ export const productComparisonSchema = z.object({
   summary: safeText(300),
 }).strict()
 
+export const agentActionTypeSchema = z.enum(['ADD_TO_CART', 'CREATE_ORDER', 'HUMAN_HANDOFF'])
+export type AgentActionType = z.infer<typeof agentActionTypeSchema>
+
 export const pendingCartActionSchema = z.object({
   pendingActionId: positiveIdSchema,
-  productId: positiveIdSchema,
-  skuId: positiveIdSchema,
-  quantity: nonNegativeInteger.positive().max(5),
-  actionType: z.literal('ADD_TO_CART'),
+  productId: positiveIdSchema.nullable().optional(),
+  skuId: positiveIdSchema.nullable().optional(),
+  quantity: nonNegativeInteger.positive().max(5).nullable().optional(),
+  actionType: agentActionTypeSchema,
   status: z.literal('PENDING'),
   expiresAt: instant,
   displayName: safeText(200).nullable().optional(),
-}).strict()
+}).strict().superRefine((value, context) => {
+  if (value.actionType === 'ADD_TO_CART'
+    && (value.productId == null || value.skuId == null || value.quantity == null)) {
+    context.addIssue({ code: 'custom', path: ['productId'], message: 'cart actions require product and quantity' })
+  }
+})
 
 export const tokenUsageSchema = z.object({
   inputCount: nonNegativeInteger,
@@ -175,10 +183,15 @@ export const conversationDetailSchema = conversationSummarySchema.extend({
 export const actionConfirmationSchema = z.object({
   actionId: positiveIdSchema,
   cartItemId: positiveIdSchema.nullable().optional(),
-  quantity: nonNegativeInteger,
+  quantity: nonNegativeInteger.optional(),
+  actionType: agentActionTypeSchema.optional(),
+  status: safeText(40).optional(),
+  resultType: safeText(80).nullable().optional(),
+  resultId: positiveIdSchema.nullable().optional(),
   replayed: z.boolean(),
 }).strict().superRefine((value, context) => {
-  if (!value.replayed && value.quantity === 0) {
+  if (!value.replayed && (!value.actionType || value.actionType === 'ADD_TO_CART')
+    && (value.quantity ?? 0) === 0) {
     context.addIssue({
       code: 'custom',
       path: ['quantity'],

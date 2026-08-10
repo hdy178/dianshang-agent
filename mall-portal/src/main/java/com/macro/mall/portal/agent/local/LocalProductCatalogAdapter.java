@@ -33,9 +33,7 @@ public final class LocalProductCatalogAdapter implements ProductCatalogPort {
         Comparator<LocalProduct> comparator = comparator(criteria.sort());
         long offset = (long) criteria.page() * criteria.size();
         return LocalCatalogData.PRODUCTS.stream()
-                .filter(product -> keyword.isEmpty()
-                        || product.name().toLowerCase(Locale.ROOT).contains(keyword)
-                        || product.category().contains(keyword))
+                .filter(product -> matchesKeyword(product, keyword))
                 .filter(product -> criteria.brandId() == null || criteria.brandId() == product.brandId())
                 .filter(product -> criteria.categoryId() == null || criteria.categoryId() == product.categoryId())
                 .filter(product -> within(product.price(), criteria.minPrice(), criteria.maxPrice()))
@@ -44,6 +42,27 @@ public final class LocalProductCatalogAdapter implements ProductCatalogPort {
                 .limit(criteria.size())
                 .map(this::summary)
                 .toList();
+    }
+
+    private static boolean matchesKeyword(LocalProduct product, String keyword) {
+        if (keyword.isEmpty()
+                || product.name().toLowerCase(Locale.ROOT).contains(keyword)
+                || product.category().toLowerCase(Locale.ROOT).contains(keyword)) {
+            return true;
+        }
+        return switch ((int) product.categoryId()) {
+            case 7 -> containsAny(keyword, "电脑", "笔记本", "开发本", "laptop", "notebook");
+            case 8 -> containsAny(keyword, "手机", "电话", "phone", "mobile");
+            case 9 -> containsAny(keyword, "椅子", "办公椅", "chair");
+            default -> false;
+        };
+    }
+
+    private static boolean containsAny(String keyword, String... aliases) {
+        for (String alias : aliases) {
+            if (keyword.contains(alias)) return true;
+        }
+        return false;
     }
 
     @Override
@@ -73,7 +92,7 @@ public final class LocalProductCatalogAdapter implements ProductCatalogPort {
 
     private ProductSummary summary(LocalProduct product) {
         return new ProductSummary(product.productId(), product.name(), product.category(),
-                product.price(), "/local/products/" + product.productId() + ".png", product.stock() > 0);
+                product.price(), "/local/products/" + product.productId() + ".jpg", product.stock() > 0);
     }
 
     private ProductDetails details(LocalProduct product) {

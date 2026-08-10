@@ -43,6 +43,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -51,6 +53,7 @@ import reactor.core.publisher.Sinks;
 @Service
 public class AgentOrchestrator {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(AgentOrchestrator.class);
     private static final int HISTORY_LIMIT = 40;
     private static final Duration CANCELLATION_JOIN_BUDGET = Duration.ofMillis(100);
 
@@ -432,7 +435,16 @@ public class AgentOrchestrator {
         String toolName = callback.getToolDefinition().name();
         AgentExecutionPool.Execution<String> execution;
         try {
-            execution = executionPool.submit(() -> resilience.tool(() -> callback.call(arguments)));
+            execution = executionPool.submit(() -> resilience.tool(() -> {
+                try {
+                    return callback.call(arguments);
+                } catch (RuntimeException failure) {
+                    LOGGER.warn("Agent tool execution failed: tool={}, failureType={}, arguments={}",
+                            toolName, failure.getClass().getSimpleName(),
+                            assembler.auditArguments(toolName, arguments));
+                    throw failure;
+                }
+            }));
         } catch (RejectedExecutionException rejected) {
             return recordTool(toolName, new ToolResult(null, "AGENT_BUSY", elapsedMillis(startedNanos)), startedNanos);
         }

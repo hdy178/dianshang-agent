@@ -116,8 +116,8 @@ class AgentShoppingFlowIntegrationTest {
                 json.createObjectNode().put("content", REQUEST).toString());
         List<SseEvent> live = liveResponse.events();
         assertThat(liveResponse.status()).isEqualTo(200);
-        assertThat(live).withFailMessage("compare tool result was %s",
-                        fixtureModel.observedToolResults().get(3))
+        assertThat(live).withFailMessage("observed tool results were %s",
+                        fixtureModel.observedToolResults())
                 .extracting(SseEvent::event).containsExactlyElementsOf(EXPECTED_EVENTS);
         assertThat(live).allSatisfy(event -> {
             assertThat(event.id()).isEqualTo(event.data().path("sequence").asLong());
@@ -161,8 +161,8 @@ class AgentShoppingFlowIntegrationTest {
         assertProductCards(productArtifacts.get(1).data().path("products"),
                 Set.of(1001L, 1002L, 1003L), false);
 
-        assertThat(live).withFailMessage("compare tool result was %s",
-                fixtureModel.observedToolResults().get(3))
+        assertThat(live).withFailMessage("observed tool results were %s",
+                fixtureModel.observedToolResults())
                 .anyMatch(event -> "artifact.comparison".equals(event.event()));
         SseEvent comparisonEvent = only(live, "artifact.comparison");
         JsonNode comparison = comparisonEvent.data().path("comparison");

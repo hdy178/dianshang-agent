@@ -10,9 +10,15 @@ export default defineConfig(({ mode }) => {
     throw new Error('VITE_AGENT_DEV_PROXY must be an HTTP(S) loopback URL')
   }
   return {
+    base: '/agent-ui/',
     plugins: [vue()],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-    server: { proxy: { '/agent': { target: proxyTarget, changeOrigin: false } } },
+    server: {
+      proxy: {
+        '/agent/': { target: proxyTarget, changeOrigin: false },
+        '/local/products/': { target: proxyTarget, changeOrigin: false },
+      },
+    },
     test: {
       environment: 'jsdom',
       restoreMocks: true,
