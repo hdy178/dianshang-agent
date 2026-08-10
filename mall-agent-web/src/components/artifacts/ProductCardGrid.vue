@@ -2,6 +2,7 @@
 import { Picture } from '@element-plus/icons-vue'
 import { reactive } from 'vue'
 import type { ProductCard } from '../../api/agent-types'
+import { resolveAssetUrl } from '../../utils/asset-url'
 
 defineProps<{ products: ProductCard[] }>()
 
@@ -19,6 +20,10 @@ function stockLabel(product: ProductCard) {
   if (product.inStock !== true) return '库存状态未知'
   return product.stock == null ? '有货' : `有货 · 库存 ${product.stock}`
 }
+
+function imageUrl(product: ProductCard) {
+  return resolveAssetUrl(product.imageUrl)
+}
 </script>
 
 <template>
@@ -31,8 +36,8 @@ function stockLabel(product: ProductCard) {
       <article v-for="product in products" :key="product.productId" class="product-card" data-testid="product-card">
         <div class="product-image-frame">
           <img
-            v-if="product.imageUrl && !failedImages.has(product.productId)"
-            :src="product.imageUrl" :alt="`${product.name} 商品图片`"
+            v-if="imageUrl(product) && !failedImages.has(product.productId)"
+            :src="imageUrl(product) ?? undefined" :alt="`${product.name} 商品图片`"
             loading="lazy" referrerpolicy="no-referrer"
             @error="failedImages.add(product.productId)"
           >

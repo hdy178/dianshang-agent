@@ -2,15 +2,13 @@
 
 面向电商选购决策的可审计 Agent：基于商城权威商品、库存和促销数据完成多轮推荐与结构化对比，并用独立的待确认动作隔离模型建议和购物车写操作。项目在开源 mall 单体中新增 `mall-agent`、Portal 生产适配器和 Vue 工作台，不绕过原有身份与业务边界。
 
-![Mall Shopping Agent 工作台](docs/agent/images/workbench.png)
-
 ## Architecture
 
 ```mermaid
 flowchart LR
     UI["Vue workbench"] -->|"REST + resumable SSE"| AGENT["mall-agent"]
     AGENT --> MODEL["Qwen-compatible model"]
-    AGENT --> TOOLS["6 validated commerce tools"]
+    AGENT --> TOOLS["validated commerce tools"]
     TOOLS --> PORTAL["mall-portal adapters"]
     PORTAL --> DATA["Catalog / promotion / preference / cart"]
     AGENT --> STORE["MySQL audit + event store"]
@@ -21,7 +19,7 @@ flowchart LR
 
 ## Engineering Highlights
 
-- 六个受控工具覆盖搜索、详情、对比、促销、偏好和待确认加购；参数严格校验，结果缩减后再返回模型。
+- 受控工具覆盖时间、商品搜索与详情、对比、促销、会员偏好、购物车、结算预览、订单查询和人工客服；参数严格校验，结果缩减后再返回模型。
 - SSE 事件先持久化再发送，浏览器用 `Last-Event-ID` 恢复缺失后缀并拒绝重复/倒退序列。
 - 待确认动作采用所有者隔离、TTL、事务 claim 和幂等收据；模型不能直接执行购物车写操作。
 - 模型/工具独立熔断，入口按会员和 IP 限流；Redis 失败显式降级并产生 Micrometer 指标。
@@ -104,7 +102,7 @@ docker compose --env-file .env -f document/docker/docker-compose-agent.yml up --
 
 ## 项目介绍
 
-`mall`项目是一套电商系统，包括前台商城系统及后台管理系统，基于SpringBoot+MyBatis实现，采用Docker容器化部署。前台商城系统包含首页门户、商品推荐、商品搜索、商品展示、购物车、订单流程、会员中心、客户服务、帮助中心等模块。后台管理系统包含商品管理、订单管理、会员管理、促销管理、运营管理、内容管理、统计报表、财务管理、权限管理、设置等模块。
+`mall` 是一套基于 Spring Boot、MyBatis、MySQL 和 Vue 的企业级电商平台，覆盖商品、搜索、购物车、订单、会员、营销、客服和运营管理。项目在原有商城基础上新增 `mall-agent` 智能导购：通过 Spring AI 接入大模型，使用受控工具完成商品搜索、详情、对比、促销、购物车、结算、订单查询和人工客服转接，写操作统一经过用户确认。
 
 ### 项目演示
 
@@ -114,15 +112,11 @@ docker compose --env-file .env -f document/docker/docker-compose-agent.yml up --
 
 项目演示地址： [https://www.macrozheng.com/admin/index.html](https://www.macrozheng.com/admin/index.html)  
 
-![后台管理系统功能演示](./document/resource/mall_admin_show.png)
-
 #### 前台商城系统
 
 前端项目`mall-app-web`地址：https://github.com/macrozheng/mall-app-web
 
 项目演示地址（将浏览器切换为手机模式效果更佳）：[https://www.macrozheng.com/app/](https://www.macrozheng.com/app/)
-
-![前台商城系统功能演示](./document/resource/re_mall_app_show.jpg)
 
 ### 组织结构
 

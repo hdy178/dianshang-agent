@@ -106,6 +106,10 @@
 .message-composer { grid-row: 5; margin: 0 clamp(0px, 4vw, 70px); padding: 12px; border: 1px solid #d8dee9; border-radius: var(--mall-radius); background: #fff; box-shadow: var(--mall-shadow); }
 .message-composer textarea { display: block; width: 100%; resize: vertical; border: 0; outline: 0; color: var(--mall-text); background: transparent; line-height: 1.5; }
 .message-composer textarea:disabled { opacity: .65; }
+.quick-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 2px; }
+.quick-action { border: 1px solid #dce3ee; border-radius: 6px; padding: 5px 9px; color: var(--mall-muted); background: #f8fafc; font-size: 11px; cursor: pointer; }
+.quick-action:hover:not(:disabled) { color: var(--mall-primary); border-color: #b9ccef; background: #f1f5ff; }
+.quick-action:disabled { cursor: not-allowed; opacity: .55; }
 .composer-footer { display: flex; align-items: center; justify-content: space-between; padding-top: 9px; border-top: 1px solid #edf0f4; color: var(--mall-muted); font-size: 10px; }
 .composer-footer .is-error { color: var(--mall-danger); }
 .composer-actions { display: flex; gap: 8px; }

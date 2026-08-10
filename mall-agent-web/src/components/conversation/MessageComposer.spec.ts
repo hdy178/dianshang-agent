@@ -41,4 +41,12 @@ describe('MessageComposer', () => {
     await wrapper.get('[data-testid="stop-message"]').trigger('click')
     expect(wrapper.emitted('stop')).toHaveLength(1)
   })
+
+  it('offers direct entry points for the full shopping flow', async () => {
+    const wrapper = mount(MessageComposer, { props: { busy: false } })
+    const actions = wrapper.findAll('.quick-action')
+    expect(actions.map(action => action.text())).toEqual(['推荐商品', '对比商品', '购物车', '帮我下单', '查订单', '人工客服'])
+    await actions[3]!.trigger('click')
+    expect(wrapper.emitted('send')).toEqual([['帮我从购物车下单']])
+  })
 })

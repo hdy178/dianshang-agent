@@ -7,6 +7,14 @@ const value = ref('')
 const composing = ref(false)
 const trimmed = computed(() => value.value.trim())
 const invalid = computed(() => trimmed.value.length === 0 || value.value.length > props.maxLength)
+const quickActions = [
+  ['推荐商品', '推荐适合我的商品'],
+  ['对比商品', '帮我对比这几款商品'],
+  ['购物车', '查询我的购物车'],
+  ['帮我下单', '帮我从购物车下单'],
+  ['查订单', '查询我的订单状态'],
+  ['人工客服', '联系对应店铺的人工客服'],
+] as const
 
 function send() {
   if (props.busy || composing.value || invalid.value) return
@@ -18,6 +26,11 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || composing.value) return
   event.preventDefault()
   send()
+}
+
+function useQuickAction(content: string) {
+  if (props.busy) return
+  emit('send', content)
 }
 </script>
 
@@ -37,6 +50,12 @@ function onKeydown(event: KeyboardEvent) {
       @compositionend="composing = false"
       @keydown="onKeydown"
     />
+    <div class="quick-actions" aria-label="常用购物操作">
+      <button
+        v-for="[label, prompt] in quickActions" :key="label" type="button"
+        class="quick-action" :disabled="busy" @click="useQuickAction(prompt)"
+      >{{ label }}</button>
+    </div>
     <div class="composer-footer">
       <span :class="{ 'is-error': value.length > maxLength }">{{ value.length }} / {{ maxLength }}<template v-if="value.length > maxLength">，最多 {{ maxLength }} 个字符</template></span>
       <div class="composer-actions">
