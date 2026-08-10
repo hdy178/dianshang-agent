@@ -1,12 +1,50 @@
+server:
+  port: 8085
+
 spring:
+  main:
+    lazy-initialization: true
   datasource:
-    url: ${DB_URL:jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false}
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${DB_USERNAME:mall_app}
     password: ${DB_PASSWORD}
   flyway:
     baseline-on-migrate: true
-    locations: classpath:db/agent,classpath:db/enterprise
+    locations: classpath:db/agent
+  rabbitmq:
+    dynamic: false
+    listener:
+      simple:
+        auto-startup: false
+      direct:
+        auto-startup: false
+  data:
+    mongodb:
+      repositories:
+        type: none
+    redis:
+      repositories:
+        enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.mongo.MongoRepositoriesAutoConfiguration
+  task:
+    scheduling:
+      enabled: false
 
 mall:
   sms:
     expose-code: true
+  agent:
+    turn-timeout: ${AGENT_TURN_TIMEOUT:90s}
+    rate-limit:
+      redis-enabled: false
+
+management:
+  health:
+    rabbit:
+      enabled: false
+    redis:
+      enabled: false

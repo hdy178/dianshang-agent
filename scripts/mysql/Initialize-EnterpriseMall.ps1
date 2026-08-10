@@ -211,6 +211,7 @@ ALTER DATABASE ``$database`` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER IF NOT EXISTS '$escapedUsername'@'127.0.0.1' IDENTIFIED BY '$escapedPassword';
 ALTER USER '$escapedUsername'@'127.0.0.1' IDENTIFIED BY '$escapedPassword';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES ON ``$database``.* TO '$escapedUsername'@'127.0.0.1';
+GRANT SELECT ON performance_schema.user_variables_by_thread TO '$escapedUsername'@'127.0.0.1';
 FLUSH PRIVILEGES;
 "@
 Invoke-MySql -Client $context.Client -ServerHost $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql $bootstrapSql | Out-Null
@@ -228,7 +229,7 @@ foreach ($table in $nonUtf8Tables) {
     Invoke-MySql -Client $context.Client -ServerHost $context.Host -Port $context.Port -Username $context.RootUsername -Password $context.RootPassword -Sql ('ALTER TABLE `{0}`.`{1}` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;' -f $database, $table) | Out-Null
 }
 
-$dbUrl = "jdbc:mysql://$($context.Host):$($context.Port)/${database}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false"
+$dbUrl = "jdbc:mysql://$($context.Host):$($context.Port)/${database}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_URL = $dbUrl
 $env:DB_USERNAME = $context.ApplicationUsername
 $env:DB_PASSWORD = $context.ApplicationPassword

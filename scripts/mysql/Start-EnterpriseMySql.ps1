@@ -11,7 +11,9 @@ $runtimeRoot = Join-Path $env:LOCALAPPDATA 'MallEnterprise\mysql-enterprise'
 $dataDirectory = Join-Path $runtimeRoot 'data'
 $credentialsFile = Join-Path $runtimeRoot 'credentials.psd1'
 $contractFile = Join-Path $runtimeRoot 'enterprise-env.ps1'
+$jwtSecretFile = Join-Path $runtimeRoot 'portal-jwt-secret'
 $configFile = Join-Path $runtimeRoot 'my.ini'
+$pidFile = Join-Path $runtimeRoot 'mysql.pid'
 $securityMarker = Join-Path $runtimeRoot 'root-password-configured'
 $port = 3307
 $database = 'mall_enterprise'
@@ -111,6 +113,19 @@ function Write-Utf8File {
     param([string]$Path, [string]$Content)
     $encoding = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($Path, $Content, $encoding)
+}
+
+function Read-OrCreate-PortalJwtSecret {
+    if (Test-Path -LiteralPath $jwtSecretFile) {
+        $secret = [System.IO.File]::ReadAllText($jwtSecretFile).Trim()
+    } else {
+        $secret = New-LocalSecret
+        Write-Utf8File -Path $jwtSecretFile -Content $secret
+    }
+    if ($secret.Length -lt 64 -or $secret -notmatch '^[a-f0-9]+$') {
+        throw 'The local Portal JWT secret file is invalid.'
+    }
+    return $secret
 }
 
 function Write-LocalCredentials {
@@ -242,6 +257,19 @@ function Wait-ForMySql {
     throw 'Workspace-local MySQL 8 did not start on 127.0.0.1:3307.'
 }
 
+function Wait-ForPreviousMySqlExit {
+    if (-not (Test-Path -LiteralPath $pidFile)) { return }
+    $recordedProcessId = 0
+    if (-not [int]::TryParse((Get-Content -Raw -LiteralPath $pidFile).Trim(), [ref]$recordedProcessId)) { return }
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline) {
+        $previousProcess = Get-Process -Id $recordedProcessId -ErrorAction SilentlyContinue
+        if (-not $previousProcess -or $previousProcess.ProcessName -ne 'mysqld') { return }
+        Start-Sleep -Milliseconds 250
+    }
+    throw 'The previous workspace-local MySQL process has not released the data directory.'
+}
+
 $binaries = Resolve-MySqlBin -RequestedBin $MySqlBin
 $wasInitialized = Test-Path -LiteralPath (Join-Path $dataDirectory 'auto.cnf')
 
@@ -272,6 +300,7 @@ if (-not $wasInitialized) {
 $credentials = Read-LocalCredentials
 $startedProcess = $null
 if (-not (Test-MySqlPort)) {
+    Wait-ForPreviousMySqlExit
     $startedProcess = Start-Process -FilePath $binaries.Server -ArgumentList "--defaults-file=`"$configFile`"" -WindowStyle Hidden -PassThru
 }
 
@@ -296,16 +325,19 @@ try {
     throw
 }
 
-$dbUrl = "jdbc:mysql://127.0.0.1:$port/${database}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false"
+$dbUrl = "jdbc:mysql://127.0.0.1:$port/${database}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
+$jwtSecret = Read-OrCreate-PortalJwtSecret
 $contract = @"
 `$env:DB_URL = '$dbUrl'
 `$env:DB_USERNAME = '$($credentials.ApplicationUsername)'
 `$env:DB_PASSWORD = '$($credentials.ApplicationPassword)'
+`$env:JWT_SECRET = '$jwtSecret'
 "@
 Write-Utf8File -Path $contractFile -Content $contract
 $env:DB_URL = $dbUrl
 $env:DB_USERNAME = $credentials.ApplicationUsername
 $env:DB_PASSWORD = $credentials.ApplicationPassword
+$env:JWT_SECRET = $jwtSecret
 
 [pscustomobject]@{
     MySqlBin = $binaries.Directory

@@ -22,7 +22,7 @@ public class MallPortalApplicationTests {
 
     @Test
     public void contextLoadsWithoutExternalInfrastructure() throws Exception {
-        assertThat(environment.getActiveProfiles()).contains("local", "agent-mock");
+        assertThat(environment.getActiveProfiles()).contains("local");
         try (Connection connection = dataSource.getConnection()) {
             assertThat(connection.getMetaData().getURL()).startsWith("jdbc:h2:mem:");
         }

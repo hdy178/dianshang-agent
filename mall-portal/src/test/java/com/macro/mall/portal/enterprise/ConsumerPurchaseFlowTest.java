@@ -41,7 +41,7 @@ class ConsumerPurchaseFlowTest {
     @BeforeAll
     static void migrateEnterpriseSchema() {
         dataSource = new DriverManagerDataSource(
-                setting("DB_URL", "jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false"),
+                setting("DB_URL", "jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"),
                 setting("DB_USERNAME", "mall_app"),
                 setting("DB_PASSWORD", null));
         Flyway.configure()

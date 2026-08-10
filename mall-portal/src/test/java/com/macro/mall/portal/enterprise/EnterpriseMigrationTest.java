@@ -19,7 +19,7 @@ class EnterpriseMigrationTest {
 
     @BeforeAll
     static void migrateEnterpriseSchema() {
-        url = setting("DB_URL", "jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false");
+        url = setting("DB_URL", "jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true");
         username = setting("DB_USERNAME", "mall_app");
         password = setting("DB_PASSWORD", null);
         assertThat(password)

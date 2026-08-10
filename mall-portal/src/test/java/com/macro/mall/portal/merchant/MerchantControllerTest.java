@@ -29,7 +29,7 @@ class MerchantControllerTest {
 
     @BeforeAll
     static void migrateEnterpriseSchema() {
-        String url = setting("DB_URL", "jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false");
+        String url = setting("DB_URL", "jdbc:mysql://127.0.0.1:3307/mall_enterprise?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true");
         String username = setting("DB_USERNAME", "mall_app");
         String password = setting("DB_PASSWORD", null);
         dataSource = new DriverManagerDataSource(url, username, password);

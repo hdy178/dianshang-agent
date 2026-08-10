@@ -1,32 +1,40 @@
 package com.macro.mall.portal.config;
 
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CorsFilter;
 
-/**
- * 全局跨域相关配置
- * Created by macro on 2019/7/27.
- */
 @Configuration
 public class GlobalCorsConfig {
 
-    /**
-     * 允许跨域调用的过滤器
-     */
+    private final List<String> allowedOrigins;
+
+    public GlobalCorsConfig(@Value("${mall.cors.allowed-origins}") List<String> allowedOrigins) {
+        if (allowedOrigins == null || allowedOrigins.isEmpty()
+                || allowedOrigins.stream().anyMatch(origin -> origin == null
+                || origin.isBlank() || "*".equals(origin.trim()))) {
+            throw new IllegalArgumentException(
+                    "mall.cors.allowed-origins must contain explicit origins");
+        }
+        this.allowedOrigins = allowedOrigins.stream().map(String::trim).toList();
+    }
+
     @Bean
     public CorsFilter corsFilter() {
         CorsConfiguration config = new CorsConfiguration();
-        //允许所有域名进行跨域调用
-        config.addAllowedOriginPattern("*");
-        //允许跨越发送cookie
+        config.setAllowedOrigins(allowedOrigins);
         config.setAllowCredentials(true);
-        //放行全部原始头信息
-        config.addAllowedHeader("*");
-        //允许所有请求方法跨域调用
-        config.addAllowedMethod("*");
+        config.setAllowedHeaders(List.of(
+                "Authorization", "Content-Type", "Accept", "Last-Event-ID",
+                "X-Requested-With"));
+        config.setAllowedMethods(List.of(
+                "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        config.setExposedHeaders(List.of("Retry-After"));
+        config.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
         return new CorsFilter(source);
