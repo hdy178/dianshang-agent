@@ -1,10 +1,23 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 
-function Assert-Http([string]$Url, [string]$Name) {
-    $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 15
-    if ($response.StatusCode -ne 200) { throw "$Name returned HTTP $($response.StatusCode)." }
-    Write-Output "PASS: $Name"
+function Assert-Http([string]$Url, [string]$Name, [int]$TimeoutSeconds = 45) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastFailure = 'no response'
+    do {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 5
+            if ($response.StatusCode -eq 200) {
+                Write-Output "PASS: $Name"
+                return
+            }
+            $lastFailure = "HTTP $($response.StatusCode)"
+        } catch {
+            $lastFailure = $_.Exception.Message
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    throw "$Name did not become ready within $TimeoutSeconds seconds: $lastFailure"
 }
 
 & (Join-Path $repo 'scripts\mysql\Test-EnterpriseDatabase.ps1')
