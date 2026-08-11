@@ -164,7 +164,7 @@ public class PortalAgentPendingActionService {
         return new ActionRow(rs.getLong("id"), rs.getLong("conversation_id"),
                 rs.getLong("member_id"), rs.getString("action_type"), rs.getString("payload_json"),
                 rs.getString("idempotency_key"), rs.getString("status"),
-                rs.getTimestamp("expires_at").toLocalDateTime(), rs.getString("result_type"),
+                rs.getObject("expires_at", LocalDateTime.class), rs.getString("result_type"),
                 rs.getObject("result_id", Long.class));
     }
 

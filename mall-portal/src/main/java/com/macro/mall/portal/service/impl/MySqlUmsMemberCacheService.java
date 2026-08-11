@@ -72,7 +72,7 @@ public class MySqlUmsMemberCacheService implements UmsMemberCacheService {
             List<AuthCodeRow> rows = jdbc.query("""
                     select code_hash,expires_at from ec_member_auth_code where telephone=? for update
                     """, (rs, rowNum) -> new AuthCodeRow(
-                    rs.getString("code_hash"), rs.getTimestamp("expires_at").toLocalDateTime()), telephone);
+                    rs.getString("code_hash"), rs.getObject("expires_at", LocalDateTime.class)), telephone);
             if (rows.isEmpty()) {
                 return false;
             }
