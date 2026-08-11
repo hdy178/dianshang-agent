@@ -49,7 +49,7 @@
         <aliyun-oss.version>3.18.5</aliyun-oss.version>
         <aliyun-sms.version>4.6.0</aliyun-sms.version>
         <alipay-sdk.version>4.40.630.ALL</alipay-sdk.version>
-        <logstash-logback.version>8.0</logstash-logback.version>
+        <logstash-logback.version>9.0</logstash-logback.version>
         <minio.version>8.6.0</minio.version>
         <okhttp3.version>5.1.0</okhttp3.version>
         <mall-common.version>1.0-SNAPSHOT</mall-common.version>
