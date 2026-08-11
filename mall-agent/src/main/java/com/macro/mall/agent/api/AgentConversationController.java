@@ -18,6 +18,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,14 +48,14 @@ public class AgentConversationController {
                                        AgentConversationService conversations,
                                        AgentOrchestrator orchestrator,
                                        AgentEventReplayService replay, AgentSseMapper sse,
-                                       AgentSseKeepAlive keepAlive,
+                                       ObjectProvider<AgentSseKeepAlive> keepAlive,
                                        ObjectMapper json) {
         this.currentMember = currentMember;
         this.conversations = conversations;
         this.orchestrator = orchestrator;
         this.replay = replay;
         this.sse = sse;
-        this.keepAlive = keepAlive;
+        this.keepAlive = keepAlive.getIfAvailable(AgentSseKeepAlive::new);
         this.json = json;
     }
 

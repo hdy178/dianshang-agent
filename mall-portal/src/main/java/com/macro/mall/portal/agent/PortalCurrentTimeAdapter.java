@@ -5,8 +5,10 @@ import com.macro.mall.agent.domain.port.CurrentTimePort;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 
 @Component
+@ConditionalOnMissingBean(CurrentTimePort.class)
 public class PortalCurrentTimeAdapter implements CurrentTimePort {
 
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ISO_OFFSET_DATE_TIME;

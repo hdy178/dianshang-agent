@@ -1,5 +1,9 @@
 package com.macro.mall.portal.agent;
 
+import com.macro.mall.agent.application.AgentClock;
+import com.macro.mall.agent.domain.port.CurrentTimePort;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,5 +20,21 @@ public class AgentPortalConfiguration {
     @ConditionalOnMissingBean(Clock.class)
     Clock agentPreferenceClock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(CurrentTimePort.class)
+    CurrentTimePort currentTimePort(AgentClock clock) {
+        return zoneId -> {
+            ZoneId zone;
+            try {
+                zone = ZoneId.of(zoneId == null || zoneId.isBlank() ? "Asia/Shanghai" : zoneId);
+            } catch (RuntimeException exception) {
+                throw new IllegalArgumentException("timezone validation failed");
+            }
+            var instant = clock.now();
+            return new CurrentTimePort.CurrentTime(instant, zone.getId(),
+                    DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(instant.atZone(zone)));
+        };
     }
 }

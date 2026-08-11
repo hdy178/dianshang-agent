@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/agent/': { target: proxyTarget, changeOrigin: false },
         '/local/products/': { target: proxyTarget, changeOrigin: false },
+        '/local/catalog/': { target: proxyTarget, changeOrigin: false },
       },
     },
     test: {

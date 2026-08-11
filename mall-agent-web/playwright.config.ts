@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const e2ePort = Number(process.env.PLAYWRIGHT_PORT ?? 4175)
+const e2eBaseURL = `http://127.0.0.1:${e2ePort}`
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -9,7 +12,7 @@ export default defineConfig({
   reporter: 'list',
   outputDir: 'test-results',
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: e2eBaseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -19,8 +22,8 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
     command: process.env.PLAYWRIGHT_WEB_SERVER_COMMAND
-      ?? 'pnpm exec vite --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
+      ?? `pnpm exec vite --host 127.0.0.1 --port ${e2ePort} --strictPort`,
+    url: e2eBaseURL,
     reuseExistingServer: process.env.PLAYWRIGHT_REUSE_SERVER === '1',
     timeout: 60_000,
     env: { VITE_AGENT_RUNTIME: 'local' },

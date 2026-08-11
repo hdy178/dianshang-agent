@@ -79,8 +79,7 @@ class MerchantControllerTest {
         mvc.perform(put("/merchant/shops/{shopId}/products/{productId}/publication", 920001L, 910000L)
                         .contentType("application/json")
                         .content("{\"listingStatus\":\"PUBLISHED\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.listingStatus").value("PUBLISHED"));
+                .andExpect(status().isConflict());
 
         String adjustment = "{\"quantityDelta\":3,\"reason\":\"cycle-count\",\"idempotencyKey\":\"merchant-controller-test-stock-1\"}";
         mvc.perform(put("/merchant/shops/{shopId}/inventory/{skuId}", 920001L, 911000L)

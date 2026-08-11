@@ -122,6 +122,11 @@ export async function installAgentRoutes(page: Page, scenario: AgentRouteScenari
       await fulfillJson(route, success(null))
       return
     }
+    if (request.method() === 'GET' && path === '/enterprise/agent/actions/pending') {
+      expect(url.searchParams.get('conversationId')).toBe('7')
+      await fulfillJson(route, success(null))
+      return
+    }
     if (request.method() === 'POST' && path === '/agent/conversations/7/messages') {
       await route.fulfill({
         status: 200, headers: { 'Content-Type': 'text/event-stream; charset=UTF-8', 'Cache-Control': 'no-cache' },

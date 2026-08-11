@@ -8,6 +8,7 @@
     "calculateBestPromotion",
     "getMemberPreferences",
     "prepareAddToCart",
+    "getCurrentTime",
     "queryCart",
     "prepareCheckout",
     "prepareOrder",
