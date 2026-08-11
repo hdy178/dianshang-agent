@@ -39,6 +39,10 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
+      - name: Initialize legacy mall schema
+        env:
+          MYSQL_PWD: ci-root-password
+        run: mysql --protocol=TCP --host=127.0.0.1 --port=3307 --user=root mall_enterprise < document/sql/mall.sql
       - name: Backend tests
         run: mvn -DskipTests=false -pl mall-agent,mall-portal -am test
       - name: Deterministic Agent evaluation
